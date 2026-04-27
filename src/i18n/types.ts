@@ -230,6 +230,26 @@ export type TranslationKey =
   | 'settings.cliPath.validation.notExist'
   | 'settings.cliPath.validation.isDirectory'
 
+  // Settings - Tabs
+  | 'settings.tabs.general'
+  | 'settings.tabs.claude'
+  | 'settings.tabs.codex'
+  | 'settings.tabs.codebuddy'
+
+  // Settings - CodeBuddy
+  | 'settings.codebuddySafeMode.name'
+  | 'settings.codebuddySafeMode.desc'
+  | 'settings.codebuddyLoadUserSettings.name'
+  | 'settings.codebuddyLoadUserSettings.desc'
+  | 'settings.codebuddyCustomModels.desc'
+  | 'settings.codebuddyMcpServers.desc'
+  | 'settings.codebuddyEnvironment.name'
+  | 'settings.codebuddyEnvironment.desc'
+  | 'settings.codebuddyEnvironment.placeholder'
+  | 'settings.codebuddyAuth.name'
+  | 'settings.codebuddyAuth.desc'
+  | 'settings.codebuddyAuth.btn'
+
   // Settings - Language
   | 'settings.language.name'
   | 'settings.language.desc';

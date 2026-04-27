@@ -108,9 +108,11 @@ export class ClaudianSettingTab extends PluginSettingTab {
     const tabContents = new Map<SettingsTabId, HTMLDivElement>();
 
     for (const id of tabIds) {
+      const i18nKey = `settings.tabs.${id}` as TranslationKey;
+      const i18nLabel = t(i18nKey);
       const label = id === 'general'
-        ? t('settings.tabs.general' as TranslationKey)
-        : ProviderRegistry.getProviderDisplayName(id);
+        ? i18nLabel
+        : (i18nLabel !== i18nKey ? i18nLabel : ProviderRegistry.getProviderDisplayName(id));
       const button = tabBar.createEl('button', {
         cls: `claudian-settings-tab${id === this.activeTab ? ' claudian-settings-tab--active' : ''}`,
         text: label,

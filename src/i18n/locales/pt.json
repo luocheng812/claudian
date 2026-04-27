@@ -69,7 +69,8 @@
     "tabs": {
       "general": "Geral",
       "claude": "Claude",
-      "codex": "Codex"
+      "codex": "Codex",
+      "codebuddy": "CodeBuddy"
     },
     "display": "Exibição",
     "conversations": "Conversas",
@@ -296,6 +297,30 @@
     "language": {
       "name": "Idioma",
       "desc": "Alterar o idioma de exibição da interface do plugin"
+    },
+    "codebuddySafeMode": {
+      "name": "Safe mode",
+      "desc": "Controls how CodeBuddy asks for permission before executing tools."
+    },
+    "codebuddyLoadUserSettings": {
+      "name": "Load user settings",
+      "desc": "Load CodeBuddy user settings from the CLI configuration."
+    },
+    "codebuddyCustomModels": {
+      "desc": "Additional model IDs to show in the model selector, one per line."
+    },
+    "codebuddyMcpServers": {
+      "desc": "Configure Model Context Protocol servers that CodeBuddy can connect to for additional tools and data sources."
+    },
+    "codebuddyEnvironment": {
+      "name": "CodeBuddy environment",
+      "desc": "CodeBuddy-owned runtime variables only. Use this for CODEBUDDY_* and CodeBuddy-specific toggles.",
+      "placeholder": "CODEBUDDY_INTERNET_ENVIRONMENT=ioa\nCODEBUDDY_MODEL=custom-model"
+    },
+    "codebuddyAuth": {
+      "name": "Login status",
+      "desc": "Make sure you are logged in via the CodeBuddy CLI. Run \"codebuddy\" in your terminal to authenticate.",
+      "btn": "Open docs"
     }
   }
 }

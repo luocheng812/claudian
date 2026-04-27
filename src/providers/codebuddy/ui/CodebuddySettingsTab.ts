@@ -11,6 +11,7 @@ import {
   renderProviderMcpSection,
   renderProviderSafeModeSetting,
 } from '../../../features/settings/ui/ProviderSettingsHelpers';
+import { t } from '../../../i18n/i18n';
 import { getCodebuddyWorkspaceServices } from '../app/CodebuddyWorkspaceServices';
 import { getCodebuddyProviderSettings, updateCodebuddyProviderSettings } from '../settings';
 
@@ -22,7 +23,7 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     // --- Setup ---
 
-    new Setting(container).setName('Setup').setHeading();
+    new Setting(container).setName(t('settings.setup')).setHeading();
 
     renderProviderEnableToggle({
       container,
@@ -56,12 +57,12 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     // --- Safety ---
 
-    new Setting(container).setName('Safety').setHeading();
+    new Setting(container).setName(t('settings.safety')).setHeading();
 
     renderProviderSafeModeSetting({
       container,
-      name: 'Safe mode',
-      description: 'Controls how CodeBuddy asks for permission before executing tools.',
+      name: t('settings.codebuddySafeMode.name'),
+      description: t('settings.codebuddySafeMode.desc'),
       currentValue: codebuddySettings.safeMode,
       choices: [
         { value: 'default', label: 'Default — ask for dangerous operations' },
@@ -78,8 +79,8 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     renderProviderLoadUserSettingsToggle({
       container,
-      name: 'Load user settings',
-      description: 'Load CodeBuddy user settings from the CLI configuration.',
+      name: t('settings.codebuddyLoadUserSettings.name'),
+      description: t('settings.codebuddyLoadUserSettings.desc'),
       currentValue: codebuddySettings.loadUserSettings,
       onChange: async (value) => {
         updateCodebuddyProviderSettings(settingsBag, { loadUserSettings: value });
@@ -89,11 +90,12 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     // --- Models ---
 
-    new Setting(container).setName('Models').setHeading();
+    new Setting(container).setName(t('settings.models')).setHeading();
 
     renderProviderCustomModelsSetting({
       container,
       currentValue: codebuddySettings.customModels,
+      placeholder: 'my-custom-model',
       onCommit: async (value) => {
         updateCodebuddyProviderSettings(settingsBag, { customModels: value });
         await context.plugin.saveSettings();
@@ -105,7 +107,7 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     renderProviderMcpSection({
       container,
-      description: 'Configure Model Context Protocol servers that CodeBuddy can connect to for additional tools and data sources.',
+      description: t('settings.codebuddyMcpServers.desc'),
       mcpContent: (mcpContainer) => {
         new McpSettingsManager(mcpContainer, {
           app: context.plugin.app,
@@ -127,23 +129,23 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
       container,
       plugin: context.plugin,
       scope: 'provider:codebuddy',
-      heading: 'Environment',
-      name: 'CodeBuddy environment',
-      desc: 'CodeBuddy-owned runtime variables only. Use this for CODEBUDDY_* and CodeBuddy-specific toggles.',
-      placeholder: 'CODEBUDDY_INTERNET_ENVIRONMENT=ioa\nCODEBUDDY_MODEL=custom-model',
+      heading: t('settings.environment'),
+      name: t('settings.codebuddyEnvironment.name'),
+      desc: t('settings.codebuddyEnvironment.desc'),
+      placeholder: t('settings.codebuddyEnvironment.placeholder'),
       renderCustomContextLimits: (target) => context.renderCustomContextLimits(target, 'codebuddy'),
     });
 
     // --- Authentication ---
 
-    new Setting(container).setName('Authentication').setHeading();
+    new Setting(container).setName(t('settings.codebuddyAuth.name')).setHeading();
 
     new Setting(container)
-      .setName('Login status')
-      .setDesc('Make sure you are logged in via the CodeBuddy CLI. Run "codebuddy" in your terminal to authenticate.')
+      .setName(t('settings.codebuddyAuth.name'))
+      .setDesc(t('settings.codebuddyAuth.desc'))
       .addButton((btn) =>
         btn
-          .setButtonText('Open docs')
+          .setButtonText(t('settings.codebuddyAuth.btn'))
           .setClass('mod-cta')
           .onClick(() => {
             window.open('https://www.codebuddy.cn/docs/cli/quickstart', '_blank');
