@@ -62,7 +62,9 @@ export class CodebuddyCommandCatalog implements ProviderCommandCatalog {
   }
 
   async listDropdownEntries(context: { includeBuiltIns: boolean }): Promise<ProviderCommandEntry[]> {
-    void context;
+    if (!context.includeBuiltIns) {
+      return this.listVaultEntries();
+    }
     const runtimeEntries = this.sdkCommands.map(slashCommandToEntry);
     if (runtimeEntries.length > 0) {
       return runtimeEntries;

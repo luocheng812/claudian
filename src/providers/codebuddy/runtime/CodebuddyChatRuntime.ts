@@ -66,9 +66,6 @@ function debugLog(...args: unknown[]): void {
   }
 }
 
-export type { ApprovalCallback };
-export type { ApprovalCallbackOptions, AskUserQuestionCallback } from '../../../core/runtime/types';
-
 export interface CodebuddyRuntimeServices {
   mcpManager: McpServerManager;
 }
@@ -80,7 +77,6 @@ type SDKSlashCommand = Awaited<ReturnType<Query['supportedCommands']>>[number];
 export class CodebuddyChatRuntime implements ChatRuntime {
   readonly providerId = CODEBUDDY_PROVIDER_CAPABILITIES.providerId;
   private plugin: ClaudianPlugin;
-  private abortController: AbortController | null = null;
   private approvalCallback: ApprovalCallback | null = null;
   private approvalDismisser: (() => void) | null = null;
   private askUserQuestionCallback: AskUserQuestionCallback | null = null;
@@ -1538,9 +1534,6 @@ export class CodebuddyChatRuntime implements ChatRuntime {
   cancel(): void {
     this.approvalDismisser?.();
     this.sessionManager.markInterrupted();
-
-    this.abortController?.abort();
-    this.abortController = null;
 
     if (this.persistentQuery) {
       void this.persistentQuery.interrupt().catch(() => {

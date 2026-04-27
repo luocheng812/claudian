@@ -106,15 +106,6 @@ export interface PersistentQueryConfig {
   enableChrome: boolean;
 }
 
-export interface SessionState {
-  sessionId: string | null;
-  sessionModel: string | null;
-  pendingSessionModel: string | null;
-  wasInterrupted: boolean;
-  needsHistoryRebuild: boolean;
-  sessionInvalidated: boolean;
-}
-
 export const UNSUPPORTED_SDK_TOOLS = [] as const;
 
 export const DISABLED_BUILTIN_SUBAGENTS = [

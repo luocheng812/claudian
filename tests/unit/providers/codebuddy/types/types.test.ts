@@ -1,24 +1,11 @@
 import { getCodebuddyState } from '@/providers/codebuddy/types';
 import {
   getContextWindowSize,
-  isDefaultCodebuddyModel,
   resolveAdaptiveEffortLevel,
   resolveThinkingTokens,
 } from '@/providers/codebuddy/types/models';
 
 describe('Codebuddy models', () => {
-  describe('isDefaultCodebuddyModel', () => {
-    it('returns true for known models', () => {
-      expect(isDefaultCodebuddyModel('kimi-k2.6-ioa')).toBe(true);
-      expect(isDefaultCodebuddyModel('glm-5.1-ioa')).toBe(true);
-      expect(isDefaultCodebuddyModel('claude-sonnet-4.6')).toBe(true);
-    });
-
-    it('returns false for unknown models', () => {
-      expect(isDefaultCodebuddyModel('unknown-model')).toBe(false);
-    });
-  });
-
   describe('getContextWindowSize', () => {
     it('returns correct size for known models', () => {
       expect(getContextWindowSize('kimi-k2.6-ioa')).toBe(256000);
@@ -59,7 +46,6 @@ describe('Codebuddy models', () => {
 describe('getCodebuddyState', () => {
   it('returns default state for undefined providerState', () => {
     const state = getCodebuddyState(undefined);
-    expect(state.sessionId).toBeNull();
     expect(state.providerSessionId).toBeNull();
     expect(state.previousProviderSessionIds).toEqual([]);
     expect(state.forkSource).toBeUndefined();
@@ -67,13 +53,11 @@ describe('getCodebuddyState', () => {
 
   it('extracts values from providerState', () => {
     const state = getCodebuddyState({
-      sessionId: 'session-1',
       providerSessionId: 'sdk-session-1',
       previousProviderSessionIds: ['sdk-session-0'],
       forkSource: { sessionId: 'fork-session', resumeAt: 'msg-1' },
     });
 
-    expect(state.sessionId).toBe('session-1');
     expect(state.providerSessionId).toBe('sdk-session-1');
     expect(state.previousProviderSessionIds).toEqual(['sdk-session-0']);
     expect(state.forkSource).toEqual({ sessionId: 'fork-session', resumeAt: 'msg-1' });

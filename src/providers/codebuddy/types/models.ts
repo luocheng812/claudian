@@ -43,13 +43,6 @@ export const GENERAL_CODEBUDDY_MODELS = [
 
 export const ALL_CODEBUDDY_MODELS = [...DEFAULT_CODEBUDDY_MODELS, ...GENERAL_CODEBUDDY_MODELS];
 
-export const DEFAULT_CODEBUDDY_PRIMARY_MODEL: CodebuddyModel = 'kimi-k2.6-ioa';
-export const FAST_TIER_CODEBUDDY_MODEL: CodebuddyModel = 'gemini-3.0-flash';
-
-export function isDefaultCodebuddyModel(model: string): boolean {
-  return ALL_CODEBUDDY_MODELS.some(m => m.id === model);
-}
-
 export function getContextWindowSize(model: string, customLimits?: Record<string, number>): number {
   if (customLimits?.[model]) {
     return customLimits[model];

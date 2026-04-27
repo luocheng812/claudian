@@ -14,7 +14,7 @@ import { QueryOptionsBuilder } from '@/providers/codebuddy/runtime/CodebuddyQuer
 import { transformSDKMessage } from '@/providers/codebuddy/runtime/transformCodebuddyMessage';
 import { getCodebuddyProviderSettings } from '@/providers/codebuddy/settings';
 import { getCodebuddyState } from '@/providers/codebuddy/types';
-import { getContextWindowSize, isDefaultCodebuddyModel } from '@/providers/codebuddy/types/models';
+import { getContextWindowSize } from '@/providers/codebuddy/types/models';
 
 // Mock fs for integration tests
 jest.mock('fs');
@@ -400,10 +400,6 @@ describe('CodeBuddy Provider Integration', () => {
   });
 
   describe('Model Configuration', () => {
-    it('should have default model configured', () => {
-      expect(isDefaultCodebuddyModel('kimi-k2.6-ioa')).toBe(true);
-    });
-
     it('should return correct context window sizes', () => {
       expect(getContextWindowSize('kimi-k2.6-ioa')).toBe(256000);
       expect(getContextWindowSize('claude-sonnet-4.6')).toBe(200000);
@@ -414,12 +410,10 @@ describe('CodeBuddy Provider Integration', () => {
   describe('Provider State Management', () => {
     it('should extract state from providerState', () => {
       const state = getCodebuddyState({
-        sessionId: 'session-1',
         providerSessionId: 'sdk-session-1',
         previousProviderSessionIds: ['sdk-session-0'],
       });
 
-      expect(state.sessionId).toBe('session-1');
       expect(state.providerSessionId).toBe('sdk-session-1');
       expect(state.previousProviderSessionIds).toEqual(['sdk-session-0']);
     });
@@ -427,7 +421,6 @@ describe('CodeBuddy Provider Integration', () => {
     it('should return defaults for empty state', () => {
       const state = getCodebuddyState({});
 
-      expect(state.sessionId).toBeNull();
       expect(state.providerSessionId).toBeNull();
       expect(state.previousProviderSessionIds).toEqual([]);
     });
