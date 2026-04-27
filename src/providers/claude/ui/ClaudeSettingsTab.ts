@@ -1,13 +1,16 @@
-import * as fs from 'fs';
 import { Setting } from 'obsidian';
 
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
 import type { ProviderSettingsTabRenderer } from '../../../core/providers/types';
 import { renderEnvironmentSettingsSection } from '../../../features/settings/ui/EnvironmentSettingsSection';
 import { McpSettingsManager } from '../../../features/settings/ui/McpSettingsManager';
+import {
+	renderProviderCliPathSetting,
+	renderProviderLoadUserSettingsToggle,
+	renderProviderMcpSection,
+	renderProviderSafeModeSetting,
+} from '../../../features/settings/ui/ProviderSettingsHelpers';
 import { t } from '../../../i18n/i18n';
-import { getHostnameKey } from '../../../utils/env';
-import { expandHomePath } from '../../../utils/path';
 import { getClaudeWorkspaceServices } from '../app/ClaudeWorkspaceServices';
 import { resolveClaudeModelSelection } from '../modelOptions';
 import { getClaudeProviderSettings, updateClaudeProviderSettings } from '../settings';
@@ -42,134 +45,63 @@ export const claudeSettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     new Setting(container).setName(t('settings.setup')).setHeading();
 
-    const hostnameKey = getHostnameKey();
     const platformDesc = process.platform === 'win32'
       ? t('settings.cliPath.descWindows')
       : t('settings.cliPath.descUnix');
     const cliPathDescription = `${t('settings.cliPath.desc')} ${platformDesc}`;
+    const cliPathPlaceholder = process.platform === 'win32'
+      ? 'D:\\nodejs\\node_global\\node_modules\\@anthropic-ai\\claude-code\\cli.js'
+      : '/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js';
 
-    const cliPathSetting = new Setting(container)
-      .setName(`${t('settings.cliPath.name')} (${hostnameKey})`)
-      .setDesc(cliPathDescription);
-
-    const validationEl = container.createDiv({ cls: 'claudian-cli-path-validation' });
-    validationEl.style.color = 'var(--text-error)';
-    validationEl.style.fontSize = '0.85em';
-    validationEl.style.marginTop = '-0.5em';
-    validationEl.style.marginBottom = '0.5em';
-    validationEl.style.display = 'none';
-
-    const validatePath = (value: string): string | null => {
-      const trimmed = value.trim();
-      if (!trimmed) return null;
-
-      const expandedPath = expandHomePath(trimmed);
-
-      if (!fs.existsSync(expandedPath)) {
-        return t('settings.cliPath.validation.notExist');
-      }
-      const stat = fs.statSync(expandedPath);
-      if (!stat.isFile()) {
-        return t('settings.cliPath.validation.isDirectory');
-      }
-      return null;
-    };
-
-    const updateCliPathValidation = (value: string, inputEl?: HTMLInputElement): boolean => {
-      const error = validatePath(value);
-      if (error) {
-        validationEl.setText(error);
-        validationEl.style.display = 'block';
-        if (inputEl) {
-          inputEl.style.borderColor = 'var(--text-error)';
-        }
-        return false;
-      }
-
-      validationEl.style.display = 'none';
-      if (inputEl) {
-        inputEl.style.borderColor = '';
-      }
-      return true;
-    };
-
-    const currentValue = claudeSettings.cliPathsByHost[hostnameKey] || '';
-    const cliPathsByHost = { ...claudeSettings.cliPathsByHost };
-    let cliPathInputEl: HTMLInputElement | null = null;
-
-    const persistCliPath = async (value: string): Promise<boolean> => {
-      const isValid = updateCliPathValidation(value, cliPathInputEl ?? undefined);
-      if (!isValid) {
-        return false;
-      }
-
-      const trimmed = value.trim();
-      if (trimmed) {
-        cliPathsByHost[hostnameKey] = trimmed;
-      } else {
-        delete cliPathsByHost[hostnameKey];
-      }
-
-      updateClaudeProviderSettings(settingsBag, { cliPathsByHost: { ...cliPathsByHost } });
-      await context.plugin.saveSettings();
-      claudeWorkspace.cliResolver.reset();
-      const view = context.plugin.getView();
-      await view?.getTabManager()?.broadcastToAllTabs(
-        (service) => Promise.resolve(service.cleanup())
-      );
-      return true;
-    };
-
-    cliPathSetting.addText((text) => {
-      const placeholder = process.platform === 'win32'
-        ? 'D:\\nodejs\\node_global\\node_modules\\@anthropic-ai\\claude-code\\cli.js'
-        : '/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js';
-
-      text
-        .setPlaceholder(placeholder)
-        .setValue(currentValue)
-        .onChange(async (value) => {
-          await persistCliPath(value);
-        });
-      text.inputEl.addClass('claudian-settings-cli-path-input');
-      text.inputEl.style.width = '100%';
-      cliPathInputEl = text.inputEl;
-
-      updateCliPathValidation(currentValue, text.inputEl);
+    renderProviderCliPathSetting({
+      container,
+      providerId: 'claude',
+      settingsBag,
+      context,
+      cliPathsByHost: claudeSettings.cliPathsByHost,
+      onUpdateCliPathsByHost: (cliPathsByHost) => {
+        updateClaudeProviderSettings(settingsBag, { cliPathsByHost });
+      },
+      onAfterPersist: async () => {
+        claudeWorkspace.cliResolver.reset();
+        const view = context.plugin.getView();
+        await view?.getTabManager()?.broadcastToAllTabs(
+          (service) => Promise.resolve(service.cleanup())
+        );
+      },
+      description: cliPathDescription,
+      placeholder: cliPathPlaceholder,
     });
 
     // --- Safety ---
 
     new Setting(container).setName(t('settings.safety')).setHeading();
 
-    new Setting(container)
-      .setName(t('settings.claudeSafeMode.name'))
-      .setDesc(t('settings.claudeSafeMode.desc'))
-      .addDropdown((dropdown) => {
-        dropdown
-          .addOption('acceptEdits', 'acceptEdits')
-          .addOption('default', 'default')
-          .setValue(claudeSettings.safeMode)
-          .onChange(async (value) => {
-            updateClaudeProviderSettings(
-              settingsBag,
-              { safeMode: value as 'acceptEdits' | 'default' },
-            );
-            await context.plugin.saveSettings();
-          });
-      });
+    renderProviderSafeModeSetting({
+      container,
+      name: t('settings.claudeSafeMode.name'),
+      description: t('settings.claudeSafeMode.desc'),
+      currentValue: claudeSettings.safeMode,
+      choices: [
+        { value: 'acceptEdits', label: 'acceptEdits' },
+        { value: 'default', label: 'default' },
+      ],
+      onChange: async (value) => {
+        updateClaudeProviderSettings(settingsBag, { safeMode: value as 'acceptEdits' | 'default' });
+        await context.plugin.saveSettings();
+      },
+    });
 
-    new Setting(container)
-      .setName(t('settings.loadUserSettings.name'))
-      .setDesc(t('settings.loadUserSettings.desc'))
-      .addToggle((toggle) =>
-        toggle
-          .setValue(claudeSettings.loadUserSettings)
-          .onChange(async (value) => {
-            updateClaudeProviderSettings(settingsBag, { loadUserSettings: value });
-            await context.plugin.saveSettings();
-          })
-      );
+    renderProviderLoadUserSettingsToggle({
+      container,
+      name: t('settings.loadUserSettings.name'),
+      description: t('settings.loadUserSettings.desc'),
+      currentValue: claudeSettings.loadUserSettings,
+      onChange: async (value) => {
+        updateClaudeProviderSettings(settingsBag, { loadUserSettings: value });
+        await context.plugin.saveSettings();
+      },
+    });
 
     // --- Models ---
 
@@ -298,24 +230,22 @@ export const claudeSettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     // --- MCP Servers ---
 
-    new Setting(container).setName(t('settings.mcpServers.name')).setHeading();
-
-    const mcpDesc = container.createDiv({ cls: 'claudian-mcp-settings-desc' });
-    mcpDesc.createEl('p', {
-      text: t('settings.mcpServers.desc'),
-      cls: 'setting-item-description',
-    });
-
-    const mcpContainer = container.createDiv({ cls: 'claudian-mcp-container' });
-    new McpSettingsManager(mcpContainer, {
-      app: context.plugin.app,
-      mcpStorage: claudeWorkspace.mcpStorage,
-      broadcastMcpReload: async () => {
-        for (const view of context.plugin.getAllViews()) {
-          await view.getTabManager()?.broadcastToAllTabs(
-            (service) => service.reloadMcpServers(),
-          );
-        }
+    renderProviderMcpSection({
+      container,
+      heading: t('settings.mcpServers.name'),
+      description: t('settings.mcpServers.desc'),
+      mcpContent: (mcpContainer) => {
+        new McpSettingsManager(mcpContainer, {
+          app: context.plugin.app,
+          mcpStorage: claudeWorkspace.mcpStorage,
+          broadcastMcpReload: async () => {
+            for (const view of context.plugin.getAllViews()) {
+              await view.getTabManager()?.broadcastToAllTabs(
+                (service) => service.reloadMcpServers(),
+              );
+            }
+          },
+        });
       },
     });
 

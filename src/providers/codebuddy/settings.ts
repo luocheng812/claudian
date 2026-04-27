@@ -1,10 +1,12 @@
 import { getProviderConfig, setProviderConfig } from '../../core/providers/providerConfig';
 import { getProviderEnvironmentVariables } from '../../core/providers/providerEnvironment';
+import { normalizeHostnameCliPaths } from '../../core/providers/providerSettingsHelpers';
+import type { HostnameCliPaths } from '../../core/types/settings';
 
 export interface CodebuddyProviderSettings {
   enabled: boolean;
   cliPath: string;
-  cliPathsByHost: Record<string, string>;
+  cliPathsByHost: HostnameCliPaths;
   customModels: string;
   environmentVariables: string;
   environmentHash: string;
@@ -26,20 +28,6 @@ export const DEFAULT_CODEBUDDY_PROVIDER_SETTINGS: Readonly<CodebuddyProviderSett
   loadUserSettings: false,
   internetEnvironment: '',
 });
-
-function normalizeHostnameCliPaths(value: unknown): Record<string, string> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return {};
-  }
-
-  const result: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === 'string' && entry.trim()) {
-      result[key] = entry.trim();
-    }
-  }
-  return result;
-}
 
 export function getCodebuddyProviderSettings(
   settings: Record<string, unknown>,

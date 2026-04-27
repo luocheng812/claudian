@@ -4,6 +4,10 @@ import { Setting } from 'obsidian';
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
 import type { ProviderSettingsTabRenderer } from '../../../core/providers/types';
 import { renderEnvironmentSettingsSection } from '../../../features/settings/ui/EnvironmentSettingsSection';
+import {
+	renderProviderEnableToggle,
+	renderProviderSafeModeSetting,
+} from '../../../features/settings/ui/ProviderSettingsHelpers';
 import { t } from '../../../i18n/i18n';
 import { getHostnameKey } from '../../../utils/env';
 import { expandHomePath } from '../../../utils/path';
@@ -43,18 +47,16 @@ export const codexSettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     new Setting(container).setName(t('settings.setup')).setHeading();
 
-    new Setting(container)
-      .setName('Enable Codex provider')
-      .setDesc('When enabled, Codex models appear in the model selector for new conversations. Existing Codex sessions are preserved.')
-      .addToggle((toggle) =>
-        toggle
-          .setValue(codexSettings.enabled)
-          .onChange(async (value) => {
-            updateCodexProviderSettings(settingsBag, { enabled: value });
-            await context.plugin.saveSettings();
-            context.refreshModelSelectors();
-          })
-      );
+    renderProviderEnableToggle({
+      container,
+      providerId: 'codex',
+      settingsBag,
+      context,
+      currentValue: codexSettings.enabled,
+      onUpdate: (value) => {
+        updateCodexProviderSettings(settingsBag, { enabled: value });
+      },
+    });
 
     if (isWindowsHost) {
       new Setting(container)
@@ -235,22 +237,20 @@ export const codexSettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     new Setting(container).setName(t('settings.safety')).setHeading();
 
-    new Setting(container)
-      .setName(t('settings.codexSafeMode.name'))
-      .setDesc(t('settings.codexSafeMode.desc'))
-      .addDropdown((dropdown) => {
-        dropdown
-          .addOption('workspace-write', 'workspace-write')
-          .addOption('read-only', 'read-only')
-          .setValue(codexSettings.safeMode)
-          .onChange(async (value) => {
-            updateCodexProviderSettings(
-              settingsBag,
-              { safeMode: value as 'workspace-write' | 'read-only' },
-            );
-            await context.plugin.saveSettings();
-          });
-      });
+    renderProviderSafeModeSetting({
+      container,
+      name: t('settings.codexSafeMode.name'),
+      description: t('settings.codexSafeMode.desc'),
+      currentValue: codexSettings.safeMode,
+      choices: [
+        { value: 'workspace-write', label: 'workspace-write' },
+        { value: 'read-only', label: 'read-only' },
+      ],
+      onChange: async (value) => {
+        updateCodexProviderSettings(settingsBag, { safeMode: value as 'workspace-write' | 'read-only' });
+        await context.plugin.saveSettings();
+      },
+    });
 
     // --- Models ---
 

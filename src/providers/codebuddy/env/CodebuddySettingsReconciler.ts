@@ -1,16 +1,17 @@
 import type { ProviderCliResolver, ProviderSettingsReconciler } from '../../../core/providers/types';
 import type { Conversation } from '../../../core/types';
+import { getHostnameKey } from '../../../utils/env';
 import { resolveCodebuddyCliPath } from '../runtime/CodebuddyBinaryLocator';
 import { getCodebuddyProviderSettings } from '../settings';
 
 export class CodebuddyCliResolver implements ProviderCliResolver {
   private cachedPath: string | null = null;
   private cacheKey = '';
+  private readonly cachedHostname = getHostnameKey();
 
   resolveFromSettings(settings: Record<string, unknown>): string | null {
     const codebuddySettings = getCodebuddyProviderSettings(settings);
-    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
-    const hostnamePath = codebuddySettings.cliPathsByHost[hostname];
+    const hostnamePath = codebuddySettings.cliPathsByHost[this.cachedHostname];
 
     const cacheKey = `${hostnamePath ?? ''}|${codebuddySettings.cliPath}|${codebuddySettings.environmentVariables}`;
 

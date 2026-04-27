@@ -1,9 +1,9 @@
 import type { Message as SDKMessage, Options as SDKOptions, Query, UserMessage as SDKUserMessage } from '@tencent-ai/agent-sdk';
 import { query as agentQuery } from '@tencent-ai/agent-sdk';
 import { randomUUID } from 'crypto';
+import { Notice } from 'obsidian';
 
 import type { McpServerManager } from '../../../core/mcp/McpServerManager';
-import { Notice } from 'obsidian';
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
 import { ProviderWorkspaceRegistry } from '../../../core/providers/ProviderWorkspaceRegistry';
 import type { ChatRuntime } from '../../../core/runtime/ChatRuntime';
@@ -22,8 +22,8 @@ import type {
   SessionUpdateResult,
   SubagentRuntimeState,
 } from '../../../core/runtime/types';
-import { TOOL_ASK_USER_QUESTION, TOOL_ENTER_PLAN_MODE, TOOL_EXIT_PLAN_MODE, TOOL_SKILL } from '../../../core/tools/toolNames';
 import { getActionDescription } from '../../../core/security/ApprovalManager';
+import { TOOL_ASK_USER_QUESTION, TOOL_ENTER_PLAN_MODE, TOOL_EXIT_PLAN_MODE, TOOL_SKILL } from '../../../core/tools/toolNames';
 import type {
   ChatMessage,
   Conversation,
@@ -38,8 +38,8 @@ import { getVaultPath } from '../../../utils/path';
 import { buildContextFromHistory, isSessionExpiredError } from '../../../utils/session';
 import { CODEBUDDY_PROVIDER_CAPABILITIES } from '../capabilities';
 import { encodeCodebuddyTurn } from '../prompt/CodebuddyTurnEncoder';
-import { getCodebuddyProviderSettings } from '../settings';
 import { buildCodebuddyPermissionUpdates } from '../security/CodebuddyPermissionUpdates';
+import { getCodebuddyProviderSettings } from '../settings';
 import { type CodebuddyProviderState, getCodebuddyState } from '../types';
 import { applyCodebuddyDynamicUpdates } from './CodebuddyDynamicUpdates';
 import { MessageChannel } from './CodebuddyMessageChannel';

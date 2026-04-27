@@ -1,8 +1,8 @@
 import type { Message as SDKMessage } from '@tencent-ai/agent-sdk';
 
 import type { SDKToolUseResult, StreamChunk, UsageInfo } from '../../../core/types';
-import { extractToolResultContent } from '../../claude/sdk/toolResultContent';
 import { isBlockedMessage } from '../../claude/sdk/messages';
+import { extractToolResultContent } from '../../claude/sdk/toolResultContent';
 import { createTransformStreamState, type TransformStreamState } from '../../claude/stream/toolInputStreamState';
 import { getContextWindowSize } from '../types/models';
 import type { TransformEvent } from './types';

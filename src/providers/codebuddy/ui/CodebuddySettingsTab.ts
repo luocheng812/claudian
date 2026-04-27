@@ -1,7 +1,16 @@
 import { Setting } from 'obsidian';
 
 import type { ProviderSettingsTabRenderer } from '../../../core/providers/types';
+import { renderEnvironmentSettingsSection } from '../../../features/settings/ui/EnvironmentSettingsSection';
 import { McpSettingsManager } from '../../../features/settings/ui/McpSettingsManager';
+import {
+  renderProviderCliPathSetting,
+  renderProviderCustomModelsSetting,
+  renderProviderEnableToggle,
+  renderProviderLoadUserSettingsToggle,
+  renderProviderMcpSection,
+  renderProviderSafeModeSetting,
+} from '../../../features/settings/ui/ProviderSettingsHelpers';
 import { getCodebuddyWorkspaceServices } from '../app/CodebuddyWorkspaceServices';
 import { getCodebuddyProviderSettings, updateCodebuddyProviderSettings } from '../settings';
 
@@ -15,122 +24,115 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
 
     new Setting(container).setName('Setup').setHeading();
 
-    new Setting(container)
-      .setName('Enable CodeBuddy provider')
-      .setDesc('When enabled, CodeBuddy models appear in the model selector for new conversations. Existing CodeBuddy sessions are preserved.')
-      .addToggle((toggle) =>
-        toggle
-          .setValue(codebuddySettings.enabled)
-          .onChange(async (value) => {
-            updateCodebuddyProviderSettings(settingsBag, { enabled: value });
-            await context.plugin.saveSettings();
-            context.refreshModelSelectors();
-          })
-      );
+    renderProviderEnableToggle({
+      container,
+      providerId: 'codebuddy',
+      settingsBag,
+      context,
+      currentValue: codebuddySettings.enabled,
+      onUpdate: (value) => {
+        updateCodebuddyProviderSettings(settingsBag, { enabled: value });
+      },
+    });
 
-    new Setting(container)
-      .setName('CodeBuddy CLI path')
-      .setDesc('Custom path to the local CodeBuddy CLI. Leave empty for auto-detection from PATH.')
-      .addText((text) =>
-        text
-          .setPlaceholder('Auto-detect from PATH')
-          .setValue(codebuddySettings.cliPath)
-          .onChange(async (value) => {
-            updateCodebuddyProviderSettings(settingsBag, { cliPath: value });
-            await context.plugin.saveSettings();
-          })
-      );
+    renderProviderCliPathSetting({
+      container,
+      providerId: 'codebuddy',
+      settingsBag,
+      context,
+      cliPathsByHost: codebuddySettings.cliPathsByHost,
+      legacyCliPath: codebuddySettings.cliPath,
+      onUpdateCliPathsByHost: (cliPathsByHost) => {
+        updateCodebuddyProviderSettings(settingsBag, { cliPathsByHost });
+      },
+      onAfterPersist: async () => {
+        codebuddyWorkspace.cliResolver.reset();
+        const view = context.plugin.getView();
+        await view?.getTabManager()?.broadcastToAllTabs(
+          (service) => Promise.resolve(service.cleanup())
+        );
+      },
+    });
 
     // --- Safety ---
 
     new Setting(container).setName('Safety').setHeading();
 
-    new Setting(container)
-      .setName('Safe mode')
-      .setDesc('Controls how CodeBuddy asks for permission before executing tools.')
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOption('default', 'Default — ask for dangerous operations')
-          .addOption('acceptEdits', 'Accept edits — auto-approve file edits')
-          .addOption('plan', 'Plan — read-only, no tool execution')
-          .setValue(codebuddySettings.safeMode)
-          .onChange(async (value) => {
-            updateCodebuddyProviderSettings(settingsBag, {
-              safeMode: value as 'default' | 'acceptEdits' | 'plan',
-            });
-            await context.plugin.saveSettings();
-          })
-      );
+    renderProviderSafeModeSetting({
+      container,
+      name: 'Safe mode',
+      description: 'Controls how CodeBuddy asks for permission before executing tools.',
+      currentValue: codebuddySettings.safeMode,
+      choices: [
+        { value: 'default', label: 'Default — ask for dangerous operations' },
+        { value: 'acceptEdits', label: 'Accept edits — auto-approve file edits' },
+        { value: 'plan', label: 'Plan — read-only, no tool execution' },
+      ],
+      onChange: async (value) => {
+        updateCodebuddyProviderSettings(settingsBag, {
+          safeMode: value as 'default' | 'acceptEdits' | 'plan',
+        });
+        await context.plugin.saveSettings();
+      },
+    });
 
-    new Setting(container)
-      .setName('Load user settings')
-      .setDesc('Load CodeBuddy user settings from the CLI configuration.')
-      .addToggle((toggle) =>
-        toggle
-          .setValue(codebuddySettings.loadUserSettings)
-          .onChange(async (value) => {
-            updateCodebuddyProviderSettings(settingsBag, { loadUserSettings: value });
-            await context.plugin.saveSettings();
-          })
-      );
+    renderProviderLoadUserSettingsToggle({
+      container,
+      name: 'Load user settings',
+      description: 'Load CodeBuddy user settings from the CLI configuration.',
+      currentValue: codebuddySettings.loadUserSettings,
+      onChange: async (value) => {
+        updateCodebuddyProviderSettings(settingsBag, { loadUserSettings: value });
+        await context.plugin.saveSettings();
+      },
+    });
 
     // --- Models ---
 
     new Setting(container).setName('Models').setHeading();
 
-    new Setting(container)
-      .setName('Custom models')
-      .setDesc('Additional model IDs to show in the model selector, one per line.')
-      .addTextArea((text) =>
-        text
-          .setPlaceholder('my-custom-model')
-          .setValue(codebuddySettings.customModels)
-          .onChange(async (value) => {
-            updateCodebuddyProviderSettings(settingsBag, { customModels: value });
-            await context.plugin.saveSettings();
-            context.refreshModelSelectors();
-          })
-      );
+    renderProviderCustomModelsSetting({
+      container,
+      currentValue: codebuddySettings.customModels,
+      onCommit: async (value) => {
+        updateCodebuddyProviderSettings(settingsBag, { customModels: value });
+        await context.plugin.saveSettings();
+        context.refreshModelSelectors();
+      },
+    });
 
     // --- MCP Servers ---
 
-    new Setting(container).setName('MCP Servers').setHeading();
-
-    const mcpDesc = container.createDiv({ cls: 'claudian-mcp-settings-desc' });
-    mcpDesc.createEl('p', {
-      text: 'Configure Model Context Protocol servers that CodeBuddy can connect to for additional tools and data sources.',
-      cls: 'setting-item-description',
-    });
-
-    const mcpContainer = container.createDiv({ cls: 'claudian-mcp-container' });
-    new McpSettingsManager(mcpContainer, {
-      app: context.plugin.app,
-      mcpStorage: codebuddyWorkspace.mcpStorage,
-      broadcastMcpReload: async () => {
-        for (const view of context.plugin.getAllViews()) {
-          await view.getTabManager()?.broadcastToAllTabs(
-            (service) => service.reloadMcpServers(),
-          );
-        }
+    renderProviderMcpSection({
+      container,
+      description: 'Configure Model Context Protocol servers that CodeBuddy can connect to for additional tools and data sources.',
+      mcpContent: (mcpContainer) => {
+        new McpSettingsManager(mcpContainer, {
+          app: context.plugin.app,
+          mcpStorage: codebuddyWorkspace.mcpStorage,
+          broadcastMcpReload: async () => {
+            for (const view of context.plugin.getAllViews()) {
+              await view.getTabManager()?.broadcastToAllTabs(
+                (service) => service.reloadMcpServers(),
+              );
+            }
+          },
+        });
       },
     });
 
     // --- Environment ---
 
-    new Setting(container).setName('Environment').setHeading();
-
-    new Setting(container)
-      .setName('Environment variables')
-      .setDesc('Provider-specific environment variables, one per line (e.g. CODEBUDDY_INTERNET_ENVIRONMENT=ioa).')
-      .addTextArea((text) =>
-        text
-          .setPlaceholder('CODEBUDDY_INTERNET_ENVIRONMENT=ioa')
-          .setValue(codebuddySettings.environmentVariables)
-          .onChange(async (value) => {
-            updateCodebuddyProviderSettings(settingsBag, { environmentVariables: value });
-            await context.plugin.saveSettings();
-          })
-      );
+    renderEnvironmentSettingsSection({
+      container,
+      plugin: context.plugin,
+      scope: 'provider:codebuddy',
+      heading: 'Environment',
+      name: 'CodeBuddy environment',
+      desc: 'CodeBuddy-owned runtime variables only. Use this for CODEBUDDY_* and CodeBuddy-specific toggles.',
+      placeholder: 'CODEBUDDY_INTERNET_ENVIRONMENT=ioa\nCODEBUDDY_MODEL=custom-model',
+      renderCustomContextLimits: (target) => context.renderCustomContextLimits(target, 'codebuddy'),
+    });
 
     // --- Authentication ---
 
