@@ -24,6 +24,10 @@ import {
   updateClaudeProviderSettings,
 } from '../../providers/claude/settings';
 import {
+  getCodebuddyProviderSettings,
+  updateCodebuddyProviderSettings,
+} from '../../providers/codebuddy/settings';
+import {
   getCodexProviderSettings,
   updateCodexProviderSettings,
 } from '../../providers/codex/settings';
@@ -39,10 +43,15 @@ export type StoredClaudianSettings = ClaudianSettings;
 const LEGACY_TOP_LEVEL_PROVIDER_FIELDS = [
   'claudeSafeMode',
   'codexSafeMode',
+  'codebuddySafeMode',
   'claudeCliPath',
   'claudeCliPathsByHost',
   'codexCliPath',
   'codexCliPathsByHost',
+  'codebuddyCliPath',
+  'codebuddyCliPathsByHost',
+  'codebuddyEnabled',
+  'codebuddyEnvironmentVariables',
   'codexReasoningSummary',
   'loadUserClaudeSettings',
   'codexEnabled',
@@ -54,6 +63,7 @@ const LEGACY_TOP_LEVEL_PROVIDER_FIELDS = [
   'environmentVariables',
   'lastEnvHash',
   'lastCodexEnvHash',
+  'lastCodebuddyEnvHash',
 ] as const;
 
 function stripLegacyFields(settings: Record<string, unknown>): Record<string, unknown> {
@@ -68,10 +78,15 @@ function stripLegacyFields(settings: Record<string, unknown>): Record<string, un
     blockedCommands: _blockedCommands,
     claudeSafeMode: _claudeSafeMode,
     codexSafeMode: _codexSafeMode,
+    codebuddySafeMode: _codebuddySafeMode,
     claudeCliPath: _claudeCliPath,
     claudeCliPathsByHost: _claudeCliPathsByHost,
     codexCliPath: _codexCliPath,
     codexCliPathsByHost: _codexCliPathsByHost,
+    codebuddyCliPath: _codebuddyCliPath,
+    codebuddyCliPathsByHost: _codebuddyCliPathsByHost,
+    codebuddyEnabled: _codebuddyEnabled,
+    codebuddyEnvironmentVariables: _codebuddyEnvironmentVariables,
     codexReasoningSummary: _codexReasoningSummary,
     loadUserClaudeSettings: _loadUserClaudeSettings,
     codexEnabled: _codexEnabled,
@@ -83,6 +98,7 @@ function stripLegacyFields(settings: Record<string, unknown>): Record<string, un
     environmentVariables: _environmentVariables,
     lastEnvHash: _lastEnvHash,
     lastCodexEnvHash: _lastCodexEnvHash,
+    lastCodebuddyEnvHash: _lastCodebuddyEnvHash,
     ...cleaned
   } = settings;
   return cleaned;
@@ -225,6 +241,10 @@ export class ClaudianSettingsStorage {
     updateCodexProviderSettings(
       merged as unknown as Record<string, unknown>,
       getCodexProviderSettings(legacyProviderSettings),
+    );
+    updateCodebuddyProviderSettings(
+      merged as unknown as Record<string, unknown>,
+      getCodebuddyProviderSettings(legacyProviderSettings),
     );
 
     if (

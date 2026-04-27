@@ -46,6 +46,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.112",
     "@modelcontextprotocol/sdk": "~1.29.0",
+    "@tencent-ai/agent-sdk": "^0.1.0",
     "smol-toml": "^1.6.1",
     "tslib": "^2.8.1"
   }

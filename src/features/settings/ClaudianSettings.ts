@@ -6,6 +6,7 @@ import {
   normalizeHiddenCommandList,
 } from '../../core/providers/commands/hiddenCommands';
 import { ProviderRegistry } from '../../core/providers/ProviderRegistry';
+import { ProviderSettingsCoordinator } from '../../core/providers/ProviderSettingsCoordinator';
 import { ProviderWorkspaceRegistry } from '../../core/providers/ProviderWorkspaceRegistry';
 import type { ProviderId } from '../../core/providers/types';
 import { getAvailableLocales, getLocaleDisplayName, setLocale, t } from '../../i18n/i18n';
@@ -176,6 +177,34 @@ export class ClaudianSettingTab extends PluginSettingTab {
             this.plugin.settings.locale = locale;
             await this.plugin.saveSettings();
             this.display();
+          });
+      });
+
+    // --- Default Provider ---
+
+    new Setting(container)
+      .setName('Default provider')
+      .setDesc('The provider used by default when creating a new conversation tab.')
+      .addDropdown((dropdown) => {
+        const settings = this.plugin.settings as unknown as Record<string, unknown>;
+        const enabledProviders = ProviderRegistry.getEnabledProviderIds(settings);
+
+        for (const providerId of enabledProviders) {
+          dropdown.addOption(providerId, ProviderRegistry.getProviderDisplayName(providerId));
+        }
+
+        const currentProvider = ProviderRegistry.resolveSettingsProviderId(settings);
+        dropdown
+          .setValue(currentProvider)
+          .onChange(async (value) => {
+            const settings = this.plugin.settings as unknown as Record<string, unknown>;
+            // Persist the current provider's top-level values before switching
+            ProviderSettingsCoordinator.persistProjectedProviderState(settings);
+            // Switch the settings provider
+            settings.settingsProvider = value;
+            // Project the new provider's saved values to top-level
+            ProviderSettingsCoordinator.projectActiveProviderState(settings);
+            await this.plugin.saveSettings();
           });
       });
 

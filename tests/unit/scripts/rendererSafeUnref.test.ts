@@ -20,7 +20,7 @@ describe('rendererSafeUnref helpers', () => {
     const result = patchRendererUnsafeUnrefSites(input);
 
     expect(result.appliedPatches).toEqual([
-      { name: 'claude-sdk-process-transport-close', count: 1 },
+      { name: 'sdk-process-transport-close', count: 1 },
       { name: 'mcp-sdk-stdio-close-wait', count: 1 },
     ]);
     expect(result.contents).toContain('processKillTimer.unref?.();');
