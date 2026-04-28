@@ -19,10 +19,12 @@ export class ResumeSessionDropdown {
   private inputEl: HTMLTextAreaElement;
   private dropdownEl: HTMLElement;
   private callbacks: ResumeSessionDropdownCallbacks;
-  private conversations: ConversationMeta[];
+  private allConversations: ConversationMeta[];
+  private filteredConversations: ConversationMeta[];
   private currentConversationId: string | null;
   private selectedIndex = 0;
   private onInput: () => void;
+  private searchInputEl: HTMLInputElement | null = null;
 
   constructor(
     containerEl: HTMLElement,
@@ -33,7 +35,8 @@ export class ResumeSessionDropdown {
   ) {
     this.containerEl = containerEl;
     this.inputEl = inputEl;
-    this.conversations = this.sortConversations(conversations);
+    this.allConversations = this.sortConversations(conversations);
+    this.filteredConversations = [...this.allConversations];
     this.currentConversationId = currentConversationId;
     this.callbacks = callbacks;
 
@@ -41,13 +44,28 @@ export class ResumeSessionDropdown {
     this.render();
     this.dropdownEl.addClass('visible');
 
-    // Auto-dismiss when user starts typing
+    // Auto-dismiss when user starts typing in the main input
     this.onInput = () => this.dismiss();
     this.inputEl.addEventListener('input', this.onInput);
   }
 
   handleKeydown(e: KeyboardEvent): boolean {
     if (!this.isVisible()) return false;
+
+    // Handle search input focus
+    if (this.searchInputEl && typeof document !== 'undefined' && document.activeElement === this.searchInputEl) {
+      if (e.key === 'Escape') {
+        this.searchInputEl.blur();
+        return true;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        this.inputEl.focus();
+        this.navigate(1);
+        return true;
+      }
+      return false;
+    }
 
     switch (e.key) {
       case 'ArrowDown':
@@ -60,7 +78,7 @@ export class ResumeSessionDropdown {
         return true;
       case 'Enter':
       case 'Tab':
-        if (this.conversations.length > 0) {
+        if (this.filteredConversations.length > 0) {
           e.preventDefault();
           this.selectItem();
           return true;
@@ -89,8 +107,8 @@ export class ResumeSessionDropdown {
   }
 
   private selectItem(): void {
-    if (this.conversations.length === 0) return;
-    const selected = this.conversations[this.selectedIndex];
+    if (this.filteredConversations.length === 0) return;
+    const selected = this.filteredConversations[this.selectedIndex];
     if (!selected) return;
 
     // Dismiss without switching if selecting the current conversation
@@ -103,7 +121,7 @@ export class ResumeSessionDropdown {
   }
 
   private navigate(direction: number): void {
-    const maxIndex = this.conversations.length - 1;
+    const maxIndex = this.filteredConversations.length - 1;
     this.selectedIndex = Math.max(0, Math.min(maxIndex, this.selectedIndex + direction));
     this.updateSelection();
   }
@@ -122,6 +140,10 @@ export class ResumeSessionDropdown {
 
   private sortConversations(conversations: ConversationMeta[]): ConversationMeta[] {
     return [...conversations].sort((a, b) => {
+      // Pinned conversations always come first
+      if (a.isPinned && !b.isPinned) return -1;
+      if (!a.isPinned && b.isPinned) return 1;
+      // Then sort by last response time
       return (b.lastResponseAt ?? b.createdAt) - (a.lastResponseAt ?? a.createdAt);
     });
   }
@@ -132,15 +154,33 @@ export class ResumeSessionDropdown {
     const header = this.dropdownEl.createDiv({ cls: 'claudian-resume-header' });
     header.createSpan({ text: 'Resume conversation' });
 
-    if (this.conversations.length === 0) {
+    // Search input
+    const searchContainer = this.dropdownEl.createDiv({ cls: 'claudian-resume-search' });
+    this.searchInputEl = searchContainer.createEl('input', {
+      cls: 'claudian-resume-search-input',
+      attr: { placeholder: 'Search conversations...', type: 'text' },
+    });
+    this.searchInputEl.addEventListener('input', (e) => {
+      const query = (e.target as HTMLInputElement).value.toLowerCase();
+      this.filterConversations(query);
+    });
+    this.searchInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        this.navigate(1);
+        this.inputEl.focus();
+      }
+    });
+
+    if (this.filteredConversations.length === 0) {
       this.dropdownEl.createDiv({ cls: 'claudian-resume-empty', text: 'No conversations' });
       return;
     }
 
     const list = this.dropdownEl.createDiv({ cls: 'claudian-resume-list' });
 
-    for (let i = 0; i < this.conversations.length; i++) {
-      const conv = this.conversations[i];
+    for (let i = 0; i < this.filteredConversations.length; i++) {
+      const conv = this.filteredConversations[i];
       const isCurrent = conv.id === this.currentConversationId;
 
       const item = list.createDiv({ cls: 'claudian-resume-item' });
@@ -148,11 +188,16 @@ export class ResumeSessionDropdown {
       if (i === this.selectedIndex) item.addClass('selected');
 
       const iconEl = item.createDiv({ cls: 'claudian-resume-item-icon' });
-      setIcon(iconEl, isCurrent ? 'message-square-dot' : 'message-square');
+      setIcon(iconEl, isCurrent ? 'message-square-dot' : (conv.isPinned ? 'pin' : 'message-square'));
 
       const content = item.createDiv({ cls: 'claudian-resume-item-content' });
-      const titleEl = content.createDiv({ cls: 'claudian-resume-item-title', text: conv.title });
+      const titleRow = content.createDiv({ cls: 'claudian-resume-item-title-row' });
+      const titleEl = titleRow.createDiv({ cls: 'claudian-resume-item-title', text: conv.title });
       titleEl.setAttribute('title', conv.title);
+      if (conv.isPinned) {
+        const pinEl = titleRow.createSpan({ cls: 'claudian-resume-item-pin' });
+        setIcon(pinEl, 'pin');
+      }
       content.createDiv({
         cls: 'claudian-resume-item-date',
         text: isCurrent ? 'Current session' : this.formatDate(conv.lastResponseAt ?? conv.createdAt),
@@ -171,6 +216,21 @@ export class ResumeSessionDropdown {
         this.updateSelection();
       });
     }
+  }
+
+  private filterConversations(query: string): void {
+    if (!query) {
+      this.filteredConversations = [...this.allConversations];
+    } else {
+      this.filteredConversations = this.allConversations.filter(conv =>
+        conv.title.toLowerCase().includes(query) ||
+        conv.preview.toLowerCase().includes(query)
+      );
+    }
+    this.selectedIndex = 0;
+    this.render();
+    this.dropdownEl.addClass('visible');
+    this.searchInputEl?.focus();
   }
 
   private formatDate(timestamp: number): string {

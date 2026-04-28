@@ -53,4 +53,9 @@ export const DEFAULT_CLAUDIAN_SETTINGS: ClaudianSettings = {
   openInMainTab: false,
 
   hiddenProviderCommands: getDefaultHiddenProviderCommands(),
+
+  promptTemplates: [],
+
+  webSearchApiKey: '',
+  webSearchProvider: 'tavily' as const,
 };

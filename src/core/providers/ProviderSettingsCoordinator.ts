@@ -1,4 +1,5 @@
 import type { Conversation } from '../types';
+import type { SettingsBag } from './settings/SettingsBag';
 import { ProviderRegistry } from './ProviderRegistry';
 import type { ProviderChatUIConfig, ProviderId } from './types';
 
@@ -16,12 +17,12 @@ const PROJECTION_KEYS = new Set([
 
 type ProviderProjectionMap = Partial<Record<string, string>>;
 
-function getSettingsProviderId(settings: Record<string, unknown>): ProviderId {
+function getSettingsProviderId(settings: SettingsBag): ProviderId {
   return ProviderRegistry.resolveSettingsProviderId(settings);
 }
 
 function ensureProjectionMap(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   key: 'savedProviderModel' | 'savedProviderEffort' | 'savedProviderServiceTier' | 'savedProviderThinkingBudget',
 ): ProviderProjectionMap {
   const current = settings[key];
@@ -34,7 +35,7 @@ function ensureProjectionMap(
   return next;
 }
 
-function cloneProviderSettings(settings: Record<string, unknown>): Record<string, unknown> {
+function cloneProviderSettings(settings: SettingsBag): SettingsBag {
   return {
     ...settings,
     savedProviderModel: { ...(settings.savedProviderModel as ProviderProjectionMap | undefined) },
@@ -45,8 +46,8 @@ function cloneProviderSettings(settings: Record<string, unknown>): Record<string
 }
 
 function mergeProviderSettings(
-  target: Record<string, unknown>,
-  source: Record<string, unknown>,
+  target: SettingsBag,
+  source: SettingsBag,
 ): void {
   for (const [key, value] of Object.entries(source)) {
     if (PROJECTION_KEYS.has(key)) {
@@ -70,7 +71,7 @@ function normalizeReasoningValue(
 
 function normalizeProviderModel(
   uiConfig: ProviderChatUIConfig,
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   model: string | undefined,
 ): string | undefined {
   if (!model) {
@@ -80,7 +81,7 @@ function normalizeProviderModel(
 }
 
 export class ProviderSettingsCoordinator {
-  static reconcileTitleGenerationModelSelection(settings: Record<string, unknown>): boolean {
+  static reconcileTitleGenerationModelSelection(settings: SettingsBag): boolean {
     const currentModel = typeof settings.titleGenerationModel === 'string'
       ? settings.titleGenerationModel
       : '';
@@ -101,7 +102,7 @@ export class ProviderSettingsCoordinator {
     return true;
   }
 
-  static normalizeProviderSelection(settings: Record<string, unknown>): boolean {
+  static normalizeProviderSelection(settings: SettingsBag): boolean {
     const next = getSettingsProviderId(settings);
 
     if (settings.settingsProvider === next) {
@@ -112,7 +113,7 @@ export class ProviderSettingsCoordinator {
     return true;
   }
 
-  static getProviderSettingsSnapshot<T extends Record<string, unknown>>(
+  static getProviderSettingsSnapshot<T extends SettingsBag>(
     settings: T,
     providerId: ProviderId,
   ): T {
@@ -122,9 +123,9 @@ export class ProviderSettingsCoordinator {
   }
 
   static commitProviderSettingsSnapshot(
-    settings: Record<string, unknown>,
+    settings: SettingsBag,
     providerId: ProviderId,
-    snapshot: Record<string, unknown>,
+    snapshot: SettingsBag,
   ): void {
     this.persistProjectedProviderState(snapshot, providerId);
 
@@ -137,7 +138,7 @@ export class ProviderSettingsCoordinator {
   }
 
   static persistProjectedProviderState(
-    settings: Record<string, unknown>,
+    settings: SettingsBag,
     providerId: ProviderId = getSettingsProviderId(settings),
   ): void {
     const savedModel = ensureProjectionMap(settings, 'savedProviderModel');
@@ -170,7 +171,7 @@ export class ProviderSettingsCoordinator {
   }
 
   static projectProviderState(
-    settings: Record<string, unknown>,
+    settings: SettingsBag,
     providerId: ProviderId,
   ): void {
     const uiConfig = ProviderRegistry.getChatUIConfig(providerId);
@@ -262,7 +263,7 @@ export class ProviderSettingsCoordinator {
 
   /** Each provider's reconciler only processes its own conversations. */
   static reconcileAllProviders(
-    settings: Record<string, unknown>,
+    settings: SettingsBag,
     conversations: Conversation[],
   ): SettingsReconciliationResult {
     return this.reconcileProviders(
@@ -273,7 +274,7 @@ export class ProviderSettingsCoordinator {
   }
 
   static reconcileProviders(
-    settings: Record<string, unknown>,
+    settings: SettingsBag,
     conversations: Conversation[],
     providerIds: ProviderId[],
   ): SettingsReconciliationResult {
@@ -314,7 +315,7 @@ export class ProviderSettingsCoordinator {
     return { changed: anyChanged, invalidatedConversations: allInvalidated };
   }
 
-  static normalizeAllModelVariants(settings: Record<string, unknown>): boolean {
+  static normalizeAllModelVariants(settings: SettingsBag): boolean {
     let anyChanged = false;
     const settingsProvider = getSettingsProviderId(settings);
 
@@ -348,7 +349,7 @@ export class ProviderSettingsCoordinator {
    * Project the settings provider's saved values into the top-level
    * model/effortLevel/thinkingBudget fields.
    */
-  static projectActiveProviderState(settings: Record<string, unknown>): void {
+  static projectActiveProviderState(settings: SettingsBag): void {
     this.projectProviderState(settings, getSettingsProviderId(settings));
   }
 }

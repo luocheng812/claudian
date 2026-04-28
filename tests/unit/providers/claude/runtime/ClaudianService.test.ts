@@ -2069,7 +2069,7 @@ describe('ClaudianService', () => {
 
       // Set up session mismatch state: capture a session, then directly set the flag
       service.setSessionId('old-session');
-      (service as any).sessionManager.state.needsHistoryRebuild = true;
+      (service as any).sessionManager._needsHistoryRebuild = true;
 
       const history: any[] = [
         { id: '1', role: 'user', content: 'Previous question', timestamp: 1000 },

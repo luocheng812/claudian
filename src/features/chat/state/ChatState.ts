@@ -1,13 +1,12 @@
 import type { UsageInfo } from '../../../core/types';
+import { createStreamingDomState } from './StreamingDomState';
 import type {
   ChatMessage,
   ChatStateCallbacks,
   ChatStateData,
   PendingToolCall,
   QueuedMessage,
-  ThinkingBlockState,
   TodoItem,
-  WriteEditState,
 } from './types';
 
 function createInitialState(): ChatStateData {
@@ -21,26 +20,20 @@ function createInitialState(): ChatStateData {
     hasPendingConversationSave: false,
     currentConversationId: null,
     queuedMessage: null,
-    currentContentEl: null,
-    currentTextEl: null,
+    streamingDom: createStreamingDomState(),
     currentTextContent: '',
-    currentThinkingState: null,
-    thinkingEl: null,
-    queueIndicatorEl: null,
-    thinkingIndicatorTimeout: null,
-    toolCallElements: new Map(),
-    writeEditStates: new Map(),
-    pendingTools: new Map(),
     usage: null,
     ignoreUsageUpdates: false,
     currentTodos: null,
     needsAttention: false,
     autoScrollEnabled: true, // Default; controllers will override based on settings
     responseStartTime: null,
-    flavorTimerInterval: null,
     pendingNewSessionPlan: null,
     planFilePath: null,
     prePlanPermissionMode: null,
+    inputHistory: [],
+    inputHistoryIndex: -1,
+    inputHistoryDraft: '',
   };
 }
 
@@ -61,6 +54,10 @@ export class ChatState {
     this._callbacks = value;
   }
 
+  get streamingDom(): import('./StreamingDomState').StreamingDomState {
+    return this.state.streamingDom;
+  }
+
   // ============================================
   // Messages
   // ============================================
@@ -77,6 +74,7 @@ export class ChatState {
   addMessage(msg: ChatMessage): void {
     this.state.messages.push(msg);
     this._callbacks.onMessagesChanged?.();
+    this._callbacks.onMessageAdded?.(msg);
   }
 
   clearMessages(): void {
@@ -173,23 +171,23 @@ export class ChatState {
   }
 
   // ============================================
-  // Streaming DOM State
+  // Streaming DOM State (delegated to streamingDom)
   // ============================================
 
   get currentContentEl(): HTMLElement | null {
-    return this.state.currentContentEl;
+    return this.state.streamingDom.currentContentEl;
   }
 
   set currentContentEl(value: HTMLElement | null) {
-    this.state.currentContentEl = value;
+    this.state.streamingDom.currentContentEl = value;
   }
 
   get currentTextEl(): HTMLElement | null {
-    return this.state.currentTextEl;
+    return this.state.streamingDom.currentTextEl;
   }
 
   set currentTextEl(value: HTMLElement | null) {
-    this.state.currentTextEl = value;
+    this.state.streamingDom.currentTextEl = value;
   }
 
   get currentTextContent(): string {
@@ -200,52 +198,60 @@ export class ChatState {
     this.state.currentTextContent = value;
   }
 
-  get currentThinkingState(): ThinkingBlockState | null {
-    return this.state.currentThinkingState;
+  get currentThinkingState(): import('./types').ThinkingBlockState | null {
+    return this.state.streamingDom.currentThinkingState;
   }
 
-  set currentThinkingState(value: ThinkingBlockState | null) {
-    this.state.currentThinkingState = value;
+  set currentThinkingState(value: import('./types').ThinkingBlockState | null) {
+    this.state.streamingDom.currentThinkingState = value;
   }
 
   get thinkingEl(): HTMLElement | null {
-    return this.state.thinkingEl;
+    return this.state.streamingDom.thinkingEl;
   }
 
   set thinkingEl(value: HTMLElement | null) {
-    this.state.thinkingEl = value;
+    this.state.streamingDom.thinkingEl = value;
   }
 
   get queueIndicatorEl(): HTMLElement | null {
-    return this.state.queueIndicatorEl;
+    return this.state.streamingDom.queueIndicatorEl;
   }
 
   set queueIndicatorEl(value: HTMLElement | null) {
-    this.state.queueIndicatorEl = value;
+    this.state.streamingDom.queueIndicatorEl = value;
   }
 
   get thinkingIndicatorTimeout(): ReturnType<typeof setTimeout> | null {
-    return this.state.thinkingIndicatorTimeout;
+    return this.state.streamingDom.thinkingIndicatorTimeout;
   }
 
   set thinkingIndicatorTimeout(value: ReturnType<typeof setTimeout> | null) {
-    this.state.thinkingIndicatorTimeout = value;
+    this.state.streamingDom.thinkingIndicatorTimeout = value;
+  }
+
+  get flavorTimerInterval(): ReturnType<typeof setInterval> | null {
+    return this.state.streamingDom.flavorTimerInterval;
+  }
+
+  set flavorTimerInterval(value: ReturnType<typeof setInterval> | null) {
+    this.state.streamingDom.flavorTimerInterval = value;
   }
 
   // ============================================
-  // Tool Tracking Maps (mutable references)
+  // Tool Tracking Maps (delegated to streamingDom)
   // ============================================
 
   get toolCallElements(): Map<string, HTMLElement> {
-    return this.state.toolCallElements;
+    return this.state.streamingDom.toolCallElements;
   }
 
-  get writeEditStates(): Map<string, WriteEditState> {
-    return this.state.writeEditStates;
+  get writeEditStates(): Map<string, import('./types').WriteEditState> {
+    return this.state.streamingDom.writeEditStates;
   }
 
   get pendingTools(): Map<string, PendingToolCall> {
-    return this.state.pendingTools;
+    return this.state.streamingDom.pendingTools;
   }
 
   // ============================================
@@ -325,14 +331,6 @@ export class ChatState {
     this.state.responseStartTime = value;
   }
 
-  get flavorTimerInterval(): ReturnType<typeof setInterval> | null {
-    return this.state.flavorTimerInterval;
-  }
-
-  set flavorTimerInterval(value: ReturnType<typeof setInterval> | null) {
-    this.state.flavorTimerInterval = value;
-  }
-
   get pendingNewSessionPlan(): string | null {
     return this.state.pendingNewSessionPlan;
   }
@@ -358,27 +356,69 @@ export class ChatState {
   }
 
   // ============================================
+  // Input History Navigation
+  // ============================================
+
+  pushInputHistory(text: string): void {
+    if (!text.trim()) return;
+    // Avoid consecutive duplicates
+    const last = this.state.inputHistory[this.state.inputHistory.length - 1];
+    if (last === text) return;
+    this.state.inputHistory.push(text);
+    this.state.inputHistoryIndex = -1;
+    this.state.inputHistoryDraft = '';
+  }
+
+  navigateHistory(direction: 'up' | 'down', currentInput: string): string | null {
+    const history = this.state.inputHistory;
+    if (history.length === 0) return null;
+
+    if (direction === 'up') {
+      // Save current input as draft when starting navigation
+      if (this.state.inputHistoryIndex === -1) {
+        this.state.inputHistoryDraft = currentInput;
+      }
+      const nextIndex = this.state.inputHistoryIndex + 1;
+      if (nextIndex >= history.length) return null; // At oldest entry
+      this.state.inputHistoryIndex = nextIndex;
+      return history[history.length - 1 - nextIndex]; // Newest first
+    }
+
+    if (direction === 'down') {
+      if (this.state.inputHistoryIndex <= 0) {
+        // Return to draft
+        this.state.inputHistoryIndex = -1;
+        return this.state.inputHistoryDraft;
+      }
+      this.state.inputHistoryIndex -= 1;
+      return history[history.length - 1 - this.state.inputHistoryIndex];
+    }
+
+    return null;
+  }
+
+  // ============================================
   // Reset Methods
   // ============================================
 
   clearFlavorTimerInterval(): void {
-    if (this.state.flavorTimerInterval) {
-      clearInterval(this.state.flavorTimerInterval);
-      this.state.flavorTimerInterval = null;
+    if (this.state.streamingDom.flavorTimerInterval) {
+      clearInterval(this.state.streamingDom.flavorTimerInterval);
+      this.state.streamingDom.flavorTimerInterval = null;
     }
   }
 
   resetStreamingState(): void {
-    this.state.currentContentEl = null;
-    this.state.currentTextEl = null;
+    this.state.streamingDom.currentContentEl = null;
+    this.state.streamingDom.currentTextEl = null;
     this.state.currentTextContent = '';
-    this.state.currentThinkingState = null;
+    this.state.streamingDom.currentThinkingState = null;
     this.state.isStreaming = false;
     this.state.cancelRequested = false;
     // Clear thinking indicator timeout
-    if (this.state.thinkingIndicatorTimeout) {
-      clearTimeout(this.state.thinkingIndicatorTimeout);
-      this.state.thinkingIndicatorTimeout = null;
+    if (this.state.streamingDom.thinkingIndicatorTimeout) {
+      clearTimeout(this.state.streamingDom.thinkingIndicatorTimeout);
+      this.state.streamingDom.thinkingIndicatorTimeout = null;
     }
     // Clear response timer
     this.clearFlavorTimerInterval();
@@ -386,9 +426,9 @@ export class ChatState {
   }
 
   clearMaps(): void {
-    this.state.toolCallElements.clear();
-    this.state.writeEditStates.clear();
-    this.state.pendingTools.clear();
+    this.state.streamingDom.toolCallElements.clear();
+    this.state.streamingDom.writeEditStates.clear();
+    this.state.streamingDom.pendingTools.clear();
   }
 
   resetForNewConversation(): void {
@@ -399,6 +439,9 @@ export class ChatState {
     this.usage = null;
     this.currentTodos = null;
     this.autoScrollEnabled = true;
+    this.state.inputHistory = [];
+    this.state.inputHistoryIndex = -1;
+    this.state.inputHistoryDraft = '';
   }
 
   getPersistedMessages(): ChatMessage[] {

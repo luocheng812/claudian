@@ -11,6 +11,7 @@ import {
   type CodebuddySafeMode,
   getCodebuddyProviderSettings,
 } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import {
   resolveAdaptiveEffortLevel,
   resolveThinkingTokens,
@@ -81,7 +82,7 @@ export class QueryOptionsBuilder {
     ctx: QueryOptionsContext,
     externalContextPaths?: string[],
   ): PersistentQueryConfig {
-    const codebuddySettings = getCodebuddyProviderSettings(ctx.settings as unknown as Record<string, unknown>);
+    const codebuddySettings = getCodebuddyProviderSettings(toSettingsBag(ctx.settings));
     const systemPromptSettings: SystemPromptSettings = {
       mediaFolder: ctx.settings.mediaFolder,
       customPrompt: ctx.settings.systemPrompt,
@@ -102,7 +103,7 @@ export class QueryOptionsBuilder {
       effortLevel: resolveAdaptiveEffortLevel(ctx.settings.model, ctx.settings.effortLevel),
       permissionMode: ctx.settings.permissionMode,
       codebuddySdkPermissionMode: sdkPermissionMode,
-      systemPromptKey: computeSystemPromptKey(systemPromptSettings),
+      systemPromptKey: codebuddySettings.systemPromptMode + '::' + computeSystemPromptKey(systemPromptSettings),
       disallowedToolsKey,
       mcpServersKey: '',
       pluginsKey: '',
@@ -238,7 +239,7 @@ export class QueryOptionsBuilder {
     model: string,
     abortController?: AbortController,
   ): { options: Options; codebuddySettings: ReturnType<typeof getCodebuddyProviderSettings> } {
-    const codebuddySettings = getCodebuddyProviderSettings(ctx.settings as unknown as Record<string, unknown>);
+    const codebuddySettings = getCodebuddyProviderSettings(toSettingsBag(ctx.settings));
     const systemPromptSettings: SystemPromptSettings = {
       mediaFolder: ctx.settings.mediaFolder,
       customPrompt: ctx.settings.systemPrompt,
@@ -258,7 +259,9 @@ export class QueryOptionsBuilder {
 
     const options: Options = {
       cwd: ctx.vaultPath,
-      systemPrompt: buildSystemPrompt(systemPromptSettings),
+      systemPrompt: codebuddySettings.systemPromptMode === 'append'
+        ? { append: ctx.settings.systemPrompt || '' }
+        : buildSystemPrompt(systemPromptSettings),
       model,
       abortController,
       pathToCodebuddyCode: ctx.cliPath,

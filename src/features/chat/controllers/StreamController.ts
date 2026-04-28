@@ -1,5 +1,3 @@
-import { TFile } from 'obsidian';
-
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
 import {
   DEFAULT_CHAT_PROVIDER_ID,
@@ -7,7 +5,6 @@ import {
   type ProviderSubagentLifecycleAdapter,
 } from '../../../core/providers/types';
 import type { ChatRuntime } from '../../../core/runtime/ChatRuntime';
-import { parseTodoInput } from '../../../core/tools/todo';
 import { extractResolvedAnswers, extractResolvedAnswersFromResultText } from '../../../core/tools/toolInput';
 import {
   isEditTool,
@@ -18,16 +15,12 @@ import {
   TOOL_APPLY_PATCH,
   TOOL_ASK_USER_QUESTION,
   TOOL_TASK,
-  TOOL_TODO_WRITE,
-  TOOL_WRITE,
 } from '../../../core/tools/toolNames';
 import type { ChatMessage, StreamChunk, SubagentInfo, ToolCallInfo } from '../../../core/types';
 import type { SDKToolUseResult } from '../../../core/types/diff';
 import type ClaudianPlugin from '../../../main';
-import { formatDurationMmSs } from '../../../utils/date';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { extractDiffData } from '../../../utils/diff';
-import { getVaultPath, normalizePathForVault } from '../../../utils/path';
-import { FLAVOR_TEXTS } from '../constants';
 import type { MessageRenderer } from '../rendering/MessageRenderer';
 import { resolveSubagentLifecycleAdapter } from '../rendering/subagentLifecycleResolution';
 import {
@@ -36,25 +29,21 @@ import {
   type SubagentState,
 } from '../rendering/SubagentRenderer';
 import {
-  appendThinkingContent,
-  createThinkingBlock,
-  finalizeThinkingBlock,
-} from '../rendering/ThinkingBlockRenderer';
-import {
-  getToolName,
-  getToolSummary,
   isBlockedToolResult,
-  renderToolCall,
   updateToolCallResult,
 } from '../rendering/ToolCallRenderer';
 import {
-  createWriteEditBlock,
   finalizeWriteEditBlock,
   updateWriteEditWithDiff,
 } from '../rendering/WriteEditRenderer';
 import type { SubagentManager } from '../services/SubagentManager';
 import type { ChatState } from '../state/ChatState';
 import type { FileContextManager } from '../ui/FileContext';
+import { TextBlockManager } from './stream/TextBlockManager';
+import { ThinkingBlockManager } from './stream/ThinkingBlockManager';
+import { ThinkingIndicatorManager } from './stream/ThinkingIndicatorManager';
+import { ToolCallManager } from './stream/ToolCallManager';
+import { VaultNotifier } from './stream/VaultNotifier';
 
 export interface StreamControllerDeps {
   plugin: ClaudianPlugin;
@@ -72,6 +61,11 @@ export class StreamController {
   private static readonly ASYNC_SUBAGENT_RESULT_RETRY_DELAYS_MS = [200, 600, 1500] as const;
 
   private deps: StreamControllerDeps;
+  private thinkingIndicatorManager: ThinkingIndicatorManager;
+  private textBlockManager: TextBlockManager;
+  private thinkingBlockManager: ThinkingBlockManager;
+  private toolCallManager: ToolCallManager;
+  private vaultNotifier: VaultNotifier;
 
   // Provider lifecycle agent tracking (spawn → wait/close lifecycle)
   private lifecycleSubagentStates = new Map<string, SubagentState>(); // spawn callId → SubagentState
@@ -79,6 +73,12 @@ export class StreamController {
 
   constructor(deps: StreamControllerDeps) {
     this.deps = deps;
+    const { state, renderer, plugin, getMessagesEl, updateQueueIndicator } = deps;
+    this.thinkingIndicatorManager = new ThinkingIndicatorManager({ state, plugin, getMessagesEl, updateQueueIndicator });
+    this.textBlockManager = new TextBlockManager({ state, renderer, hideThinkingIndicator: () => this.hideThinkingIndicator() });
+    this.thinkingBlockManager = new ThinkingBlockManager({ state, renderer, hideThinkingIndicator: () => this.hideThinkingIndicator() });
+    this.toolCallManager = new ToolCallManager({ state, showThinkingIndicator: () => this.showThinkingIndicator() });
+    this.vaultNotifier = new VaultNotifier({ plugin });
   }
 
   private getActiveProviderId(): ProviderId {
@@ -232,83 +232,7 @@ export class StreamController {
     chunk: { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> },
     msg: ChatMessage
   ): void {
-    const { state } = this.deps;
-
-    // Check if this is an update to an existing tool call
-    const existingToolCall = msg.toolCalls?.find(tc => tc.id === chunk.id);
-    if (existingToolCall) {
-      const newInput = chunk.input || {};
-      if (Object.keys(newInput).length > 0) {
-        existingToolCall.input = { ...existingToolCall.input, ...newInput };
-
-        // Re-parse TodoWrite on input updates (streaming may complete the input)
-        if (existingToolCall.name === TOOL_TODO_WRITE) {
-          const todos = parseTodoInput(existingToolCall.input);
-          if (todos) {
-            this.deps.state.currentTodos = todos;
-          }
-        }
-
-        // Capture plan file path on input updates (file_path may arrive in a later chunk)
-        if (existingToolCall.name === TOOL_WRITE) {
-          this.capturePlanFilePath(existingToolCall.input);
-        }
-
-        // If already rendered, update the header name + summary
-        const toolEl = state.toolCallElements.get(chunk.id);
-        if (toolEl) {
-          const nameEl = toolEl.querySelector('.claudian-tool-name') as HTMLElement | null
-            ?? toolEl.querySelector('.claudian-write-edit-name') as HTMLElement | null;
-          if (nameEl) {
-            nameEl.setText(getToolName(existingToolCall.name, existingToolCall.input));
-          }
-          const summaryEl = toolEl.querySelector('.claudian-tool-summary') as HTMLElement | null
-            ?? toolEl.querySelector('.claudian-write-edit-summary') as HTMLElement | null;
-          if (summaryEl) {
-            summaryEl.setText(getToolSummary(existingToolCall.name, existingToolCall.input));
-          }
-        }
-        // If still pending, the updated input is already in the toolCall object
-      }
-      return;
-    }
-
-    // Create new tool call
-    const toolCall: ToolCallInfo = {
-      id: chunk.id,
-      name: chunk.name,
-      input: chunk.input,
-      status: 'running',
-      isExpanded: false,
-    };
-    msg.toolCalls = msg.toolCalls || [];
-    msg.toolCalls.push(toolCall);
-
-    // Add to contentBlocks for ordering
-    msg.contentBlocks = msg.contentBlocks || [];
-    msg.contentBlocks.push({ type: 'tool_use', toolId: chunk.id });
-
-    // TodoWrite: update panel state immediately (side effect), but still buffer render
-    if (chunk.name === TOOL_TODO_WRITE) {
-      const todos = parseTodoInput(chunk.input);
-      if (todos) {
-        this.deps.state.currentTodos = todos;
-      }
-    }
-
-    // Track Write to provider plan directory for plan mode (used by approve-new-session)
-    if (chunk.name === TOOL_WRITE) {
-      this.capturePlanFilePath(chunk.input);
-    }
-
-    // Buffer the tool call instead of rendering immediately
-    if (state.currentContentEl) {
-      state.pendingTools.set(chunk.id, {
-        toolCall,
-        parentEl: state.currentContentEl,
-      });
-      this.showThinkingIndicator();
-    }
+    this.toolCallManager.handleRegularToolUse(chunk, msg, (input) => this.capturePlanFilePath(input));
   }
 
   private getActiveProviderModel(): string | undefined {
@@ -318,7 +242,7 @@ export class StreamController {
     }
 
     const settings = ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      this.deps.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.deps.plugin.settings),
       providerId,
     );
     return typeof settings.model === 'string' ? settings.model : undefined;
@@ -339,58 +263,21 @@ export class StreamController {
    * Called when a different content type arrives or stream ends.
    */
   private flushPendingTools(): void {
-    const { state } = this.deps;
-
-    if (state.pendingTools.size === 0) {
-      return;
-    }
-
-    // Render pending tools in order (Map preserves insertion order)
-    for (const toolId of state.pendingTools.keys()) {
-      this.renderPendingTool(toolId);
-    }
-
-    state.pendingTools.clear();
+    this.toolCallManager.flushPendingTools();
   }
 
   /**
    * Renders a single pending tool call and moves it from pending to rendered state.
    */
   private renderPendingTool(toolId: string): void {
-    const { state } = this.deps;
-    const pending = state.pendingTools.get(toolId);
-    if (!pending) return;
-
-    const { toolCall, parentEl } = pending;
-    if (!parentEl) return;
-    if (isWriteEditTool(toolCall.name)) {
-      const writeEditState = createWriteEditBlock(parentEl, toolCall);
-      state.writeEditStates.set(toolId, writeEditState);
-      state.toolCallElements.set(toolId, writeEditState.wrapperEl);
-    } else {
-      renderToolCall(parentEl, toolCall, state.toolCallElements);
-    }
-    state.pendingTools.delete(toolId);
+    this.toolCallManager.renderPendingTool(toolId);
   }
 
   private handleToolOutput(
     chunk: { type: 'tool_output'; id: string; content: string },
     msg: ChatMessage,
   ): void {
-    const { state } = this.deps;
-
-    if (state.pendingTools.has(chunk.id)) {
-      this.renderPendingTool(chunk.id);
-    }
-
-    const existingToolCall = msg.toolCalls?.find(tc => tc.id === chunk.id);
-    if (!existingToolCall) {
-      return;
-    }
-
-    existingToolCall.result = (existingToolCall.result ?? '') + chunk.content;
-    updateToolCallResult(chunk.id, existingToolCall, state.toolCallElements);
-    this.showThinkingIndicator();
+    this.toolCallManager.handleToolOutput(chunk, msg);
   }
 
   // ============================================
@@ -620,70 +507,24 @@ export class StreamController {
   // Text Block Management
   // ============================================
 
-  async appendText(text: string): Promise<void> {
-    const { state, renderer } = this.deps;
-    if (!state.currentContentEl) return;
-
-    this.hideThinkingIndicator();
-
-    if (!state.currentTextEl) {
-      state.currentTextEl = state.currentContentEl.createDiv({ cls: 'claudian-text-block' });
-      state.currentTextContent = '';
-    }
-
-    state.currentTextContent += text;
-    await renderer.renderContent(state.currentTextEl, state.currentTextContent);
+  appendText(text: string): Promise<void> {
+    return this.textBlockManager.appendText(text);
   }
 
   finalizeCurrentTextBlock(msg?: ChatMessage): void {
-    const { state, renderer } = this.deps;
-    if (msg && state.currentTextContent) {
-      msg.contentBlocks = msg.contentBlocks || [];
-      msg.contentBlocks.push({ type: 'text', content: state.currentTextContent });
-      // Copy button added here (not during streaming) to match history-loaded messages
-      if (state.currentTextEl) {
-        renderer.addTextCopyButton(state.currentTextEl, state.currentTextContent);
-      }
-    }
-    state.currentTextEl = null;
-    state.currentTextContent = '';
+    this.textBlockManager.finalizeCurrentTextBlock(msg);
   }
 
   // ============================================
   // Thinking Block Management
   // ============================================
 
-  async appendThinking(content: string): Promise<void> {
-    const { state, renderer } = this.deps;
-    if (!state.currentContentEl) return;
-
-    this.hideThinkingIndicator();
-    if (!state.currentThinkingState) {
-      state.currentThinkingState = createThinkingBlock(
-        state.currentContentEl,
-        (el, md) => renderer.renderContent(el, md)
-      );
-    }
-
-    await appendThinkingContent(state.currentThinkingState, content, (el, md) => renderer.renderContent(el, md));
+  appendThinking(content: string): Promise<void> {
+    return this.thinkingBlockManager.appendThinking(content);
   }
 
   finalizeCurrentThinkingBlock(msg?: ChatMessage): void {
-    const { state } = this.deps;
-    if (!state.currentThinkingState) return;
-
-    const durationSeconds = finalizeThinkingBlock(state.currentThinkingState);
-
-    if (msg && state.currentThinkingState.content) {
-      msg.contentBlocks = msg.contentBlocks || [];
-      msg.contentBlocks.push({
-        type: 'thinking',
-        content: state.currentThinkingState.content,
-        durationSeconds,
-      });
-    }
-
-    state.currentThinkingState = null;
+    this.thinkingBlockManager.finalizeCurrentThinkingBlock(msg);
   }
 
   // ============================================
@@ -719,7 +560,7 @@ export class StreamController {
 
   /** Renders a pending Agent tool call via SubagentManager and updates message. */
   private renderPendingTaskViaManager(toolId: string, msg: ChatMessage): void {
-    const result = this.deps.subagentManager.renderPendingTask(toolId, this.deps.state.currentContentEl);
+    const result = this.deps.subagentManager.renderPendingTask(toolId, this.deps.state.streamingDom.currentContentEl);
     if (!result) return;
 
     if (result.mode === 'sync') {
@@ -738,7 +579,7 @@ export class StreamController {
       chunk.id,
       chunk.content,
       chunk.isError || false,
-      this.deps.state.currentContentEl,
+      this.deps.state.streamingDom.currentContentEl,
       chunk.toolUseResult
     );
     if (!result) return;
@@ -1077,85 +918,12 @@ export class StreamController {
    * Note: Flavor text is hidden when model thinking block is active (thinking takes priority).
    */
   showThinkingIndicator(overrideText?: string, overrideCls?: string): void {
-    const { state } = this.deps;
-
-    // Early return if no content element
-    if (!state.currentContentEl) return;
-
-    // Clear any existing timeout
-    if (state.thinkingIndicatorTimeout) {
-      clearTimeout(state.thinkingIndicatorTimeout);
-      state.thinkingIndicatorTimeout = null;
-    }
-
-    // Don't show flavor text while model thinking block is active
-    if (state.currentThinkingState) {
-      return;
-    }
-
-    // If indicator already exists, just re-append it to the bottom
-    if (state.thinkingEl) {
-      state.currentContentEl.appendChild(state.thinkingEl);
-      this.deps.updateQueueIndicator();
-      return;
-    }
-
-    // Schedule showing the indicator after a delay
-    state.thinkingIndicatorTimeout = setTimeout(() => {
-      state.thinkingIndicatorTimeout = null;
-      // Double-check we still have a content element, no indicator exists, and no thinking block
-      if (!state.currentContentEl || state.thinkingEl || state.currentThinkingState) return;
-
-      const cls = overrideCls
-        ? `claudian-thinking ${overrideCls}`
-        : 'claudian-thinking';
-      state.thinkingEl = state.currentContentEl.createDiv({ cls });
-      const text = overrideText || FLAVOR_TEXTS[Math.floor(Math.random() * FLAVOR_TEXTS.length)];
-      state.thinkingEl.createSpan({ text });
-
-      // Create timer span with initial value
-      const timerSpan = state.thinkingEl.createSpan({ cls: 'claudian-thinking-hint' });
-      const updateTimer = () => {
-        if (!state.responseStartTime) return;
-        // Check if element is still connected to DOM (prevents orphaned interval updates)
-        if (!timerSpan.isConnected) {
-          if (state.flavorTimerInterval) {
-            clearInterval(state.flavorTimerInterval);
-            state.flavorTimerInterval = null;
-          }
-          return;
-        }
-        const elapsedSeconds = Math.floor((performance.now() - state.responseStartTime) / 1000);
-        timerSpan.setText(` (esc to interrupt · ${formatDurationMmSs(elapsedSeconds)})`);
-      };
-      updateTimer(); // Initial update
-
-      // Start interval to update timer every second
-      if (state.flavorTimerInterval) {
-        clearInterval(state.flavorTimerInterval);
-      }
-      state.flavorTimerInterval = setInterval(updateTimer, 1000);
-
-    }, StreamController.THINKING_INDICATOR_DELAY);
+    this.thinkingIndicatorManager.showThinkingIndicator(overrideText, overrideCls);
   }
 
   /** Hides the thinking indicator and cancels any pending show timeout. */
   hideThinkingIndicator(): void {
-    const { state } = this.deps;
-
-    // Cancel any pending show timeout
-    if (state.thinkingIndicatorTimeout) {
-      clearTimeout(state.thinkingIndicatorTimeout);
-      state.thinkingIndicatorTimeout = null;
-    }
-
-    // Clear timer interval (but preserve responseStartTime for duration capture)
-    state.clearFlavorTimerInterval();
-
-    if (state.thinkingEl) {
-      state.thinkingEl.remove();
-      state.thinkingEl = null;
-    }
+    this.thinkingIndicatorManager.hideThinkingIndicator();
   }
 
   // ============================================
@@ -1180,52 +948,12 @@ export class StreamController {
    * FSWatcher often misses the event.
    */
   private notifyVaultFileChange(input: Record<string, unknown>): void {
-    const rawPath = (input.file_path ?? input.notebook_path) as string | undefined;
-    const vaultPath = getVaultPath(this.deps.plugin.app);
-    const relativePath = normalizePathForVault(rawPath, vaultPath);
-    if (!relativePath || relativePath.startsWith('/')) return;
-
-    setTimeout(() => {
-      const { vault } = this.deps.plugin.app;
-      const file = vault.getAbstractFileByPath(relativePath);
-      if (file instanceof TFile) {
-        // Existing file — tell listeners the content changed
-        vault.trigger('modify', file);
-      } else {
-        // New file — scan parent directory so Obsidian discovers it
-        const parentDir = relativePath.includes('/')
-          ? relativePath.substring(0, relativePath.lastIndexOf('/'))
-          : '';
-        vault.adapter.list(parentDir).catch(() => { /* ignore */ });
-      }
-    }, 200);
+    this.vaultNotifier.notifyVaultFileChange(input);
   }
 
   /** Refreshes vault for each file path in an apply_patch changes array or patch text. */
   private notifyApplyPatchFileChanges(input: Record<string, unknown>): void {
-    const notified = new Set<string>();
-
-    // Legacy changes array
-    const changes = input.changes;
-    if (Array.isArray(changes)) {
-      for (const change of changes) {
-        if (change && typeof change === 'object' && typeof change.path === 'string') {
-          notified.add(change.path);
-          this.notifyVaultFileChange({ file_path: change.path });
-        }
-      }
-    }
-
-    // Parse file paths from patch text markers (current custom_tool_call format)
-    const patchText = typeof input.patch === 'string' ? input.patch : '';
-    if (patchText) {
-      for (const match of patchText.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) {
-        const filePath = match[1]?.trim();
-        if (filePath && !notified.has(filePath)) {
-          this.notifyVaultFileChange({ file_path: filePath });
-        }
-      }
-    }
+    this.vaultNotifier.notifyApplyPatchFileChanges(input);
   }
 
   /** Scrolls messages to bottom if auto-scroll is enabled. */

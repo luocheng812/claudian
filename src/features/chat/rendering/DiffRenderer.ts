@@ -61,11 +61,17 @@ export function splitIntoHunks(diffLines: DiffLine[], contextLines = 3): DiffHun
 /** Max lines to render for all-inserts diffs (new file creation). */
 const NEW_FILE_DISPLAY_CAP = 20;
 
+export interface DiffRenderOptions {
+  contextLines?: number;
+  sideBySide?: boolean;
+}
+
 export function renderDiffContent(
   containerEl: HTMLElement,
   diffLines: DiffLine[],
-  contextLines = 3
+  options: DiffRenderOptions = {}
 ): void {
+  const { contextLines = 3, sideBySide = false } = options;
   containerEl.empty();
 
   // New file creation: all lines are inserts — cap display to avoid large DOM
@@ -94,6 +100,14 @@ export function renderDiffContent(
     return;
   }
 
+  if (sideBySide) {
+    renderSideBySideDiff(containerEl, hunks);
+  } else {
+    renderUnifiedDiff(containerEl, hunks);
+  }
+}
+
+function renderUnifiedDiff(containerEl: HTMLElement, hunks: DiffHunk[]): void {
   hunks.forEach((hunk, hunkIndex) => {
     // Add separator between hunks
     if (hunkIndex > 0) {
@@ -117,4 +131,51 @@ export function renderDiffContent(
       contentEl.setText(line.text || ' '); // Show space for empty lines
     }
   });
+}
+
+function renderSideBySideDiff(containerEl: HTMLElement, hunks: DiffHunk[]): void {
+  const sideBySideEl = containerEl.createDiv({ cls: 'claudian-diff-side-by-side' });
+  const leftEl = sideBySideEl.createDiv({ cls: 'claudian-diff-side claudian-diff-side-old' });
+  const rightEl = sideBySideEl.createDiv({ cls: 'claudian-diff-side claudian-diff-side-new' });
+
+  // Headers
+  const leftHeader = leftEl.createDiv({ cls: 'claudian-diff-side-header' });
+  leftHeader.setText('Old');
+  const rightHeader = rightEl.createDiv({ cls: 'claudian-diff-side-header' });
+  rightHeader.setText('New');
+
+  for (const hunk of hunks) {
+    let oldLineNum = hunk.oldStart;
+    let newLineNum = hunk.newStart;
+
+    for (const line of hunk.lines) {
+      if (line.type === 'equal') {
+        const leftLine = leftEl.createDiv({ cls: 'claudian-diff-line claudian-diff-equal' });
+        leftLine.createSpan({ cls: 'claudian-diff-line-num' }).setText(String(oldLineNum++));
+        leftLine.createSpan({ cls: 'claudian-diff-text' }).setText(line.text || ' ');
+
+        const rightLine = rightEl.createDiv({ cls: 'claudian-diff-line claudian-diff-equal' });
+        rightLine.createSpan({ cls: 'claudian-diff-line-num' }).setText(String(newLineNum++));
+        rightLine.createSpan({ cls: 'claudian-diff-text' }).setText(line.text || ' ');
+      } else if (line.type === 'delete') {
+        const leftLine = leftEl.createDiv({ cls: 'claudian-diff-line claudian-diff-delete' });
+        leftLine.createSpan({ cls: 'claudian-diff-line-num' }).setText(String(oldLineNum++));
+        leftLine.createSpan({ cls: 'claudian-diff-text' }).setText(line.text || ' ');
+
+        // Placeholder on right
+        const rightLine = rightEl.createDiv({ cls: 'claudian-diff-line claudian-diff-empty' });
+        rightLine.createSpan({ cls: 'claudian-diff-line-num' }).setText('');
+        rightLine.createSpan({ cls: 'claudian-diff-text' }).setText('');
+      } else if (line.type === 'insert') {
+        // Placeholder on left
+        const leftLine = leftEl.createDiv({ cls: 'claudian-diff-line claudian-diff-empty' });
+        leftLine.createSpan({ cls: 'claudian-diff-line-num' }).setText('');
+        leftLine.createSpan({ cls: 'claudian-diff-text' }).setText('');
+
+        const rightLine = rightEl.createDiv({ cls: 'claudian-diff-line claudian-diff-insert' });
+        rightLine.createSpan({ cls: 'claudian-diff-line-num' }).setText(String(newLineNum++));
+        rightLine.createSpan({ cls: 'claudian-diff-text' }).setText(line.text || ' ');
+      }
+    }
+  }
 }

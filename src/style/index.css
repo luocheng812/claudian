@@ -19,6 +19,9 @@
 @import "./components/subagent.css";
 @import "./components/input.css";
 @import "./components/context-footer.css";
+@import "./components/timestamps.css";
+@import "./components/density.css";
+@import "./components/task-monitor.css";
 
 /* Toolbar */
 @import "./toolbar/model-selector.css";
@@ -27,6 +30,7 @@
 @import "./toolbar/service-tier-toggle.css";
 @import "./toolbar/external-context.css";
 @import "./toolbar/mcp-selector.css";
+@import "./toolbar/density-toggle.css";
 
 /* Features */
 @import "./features/file-context.css";
@@ -53,6 +57,7 @@
 @import "./settings/mcp-settings.css";
 @import "./settings/plugin-settings.css";
 @import "./settings/agent-settings.css";
+@import "./settings/permission-rules.css";
 
 /* Accessibility */
 @import "./accessibility.css";

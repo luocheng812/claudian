@@ -7,6 +7,7 @@ import { getEnhancedPath, parseEnvironmentVariables } from '../../../utils/env';
 import { getVaultPath } from '../../../utils/path';
 import { createCustomSpawnFunction } from '../runtime/customSpawn';
 import { getClaudeProviderSettings } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 
 function mapSdkCommands(sdkCommands: SDKSlashCommand[]): SlashCommand[] {
   return sdkCommands.map((cmd) => ({
@@ -38,7 +39,7 @@ export async function probeRuntimeCommands(plugin: ClaudianPlugin): Promise<Slas
   );
   const enhancedPath = getEnhancedPath(customEnv.PATH, cliPath);
   const claudeSettings = getClaudeProviderSettings(
-    plugin.settings as unknown as Record<string, unknown>,
+    toSettingsBag(plugin.settings),
   );
 
   const abortController = new AbortController();

@@ -1,6 +1,7 @@
 import { getProviderConfig, setProviderConfig } from '../../core/providers/providerConfig';
 import { getProviderEnvironmentVariables } from '../../core/providers/providerEnvironment';
 import { normalizeHostnameCliPaths } from '../../core/providers/providerSettingsHelpers';
+import type { SettingsBag } from '../../core/providers/settings/SettingsBag';
 import type { HostnameCliPaths } from '../../core/types/settings';
 import { getHostnameKey } from '../../utils/env';
 
@@ -62,7 +63,7 @@ function normalizeInstallationMethodsByHost(value: unknown): HostnameInstallatio
 }
 
 export function getCodexProviderSettings(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
 ): CodexProviderSettings {
   const config = getProviderConfig(settings, 'codex');
   const hostnameKey = getHostnameKey();
@@ -113,7 +114,7 @@ export function getCodexProviderSettings(
 }
 
 export function updateCodexProviderSettings(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   updates: Partial<CodexProviderSettings>,
 ): CodexProviderSettings {
   const current = getCodexProviderSettings(settings);

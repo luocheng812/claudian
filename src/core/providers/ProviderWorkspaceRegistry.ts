@@ -1,6 +1,7 @@
 import type ClaudianPlugin from '../../main';
 import { HomeFileAdapter } from '../storage/HomeFileAdapter';
 import type { ProviderCommandCatalog } from './commands/ProviderCommandCatalog';
+import type { IProviderWorkspaceRegistry } from './IProviderWorkspaceRegistry';
 import type {
   AgentMentionProvider,
   ProviderCliResolver,
@@ -20,12 +21,28 @@ import type {
 export class ProviderWorkspaceRegistry {
   private static registrations: Partial<Record<ProviderId, ProviderWorkspaceRegistration>> = {};
   private static services: Partial<Record<ProviderId, ProviderWorkspaceServices>> = {};
+  private static _testInstance: IProviderWorkspaceRegistry | null = null;
 
   static register(
     providerId: ProviderId,
     registration: ProviderWorkspaceRegistration,
   ): void {
     this.registrations[providerId] = registration;
+  }
+
+  /** For tests: inject a mock registry instance. */
+  static setTestInstance(instance: IProviderWorkspaceRegistry | null): void {
+    this._testInstance = instance;
+  }
+
+  /** For tests: clear any injected mock. */
+  static resetTestInstance(): void {
+    this._testInstance = null;
+  }
+
+  /** Returns the injected test instance, or the static implementation. */
+  static getInstance(): IProviderWorkspaceRegistry {
+    return this._testInstance ?? ProviderWorkspaceRegistry;
   }
 
   private static getWorkspaceRegistration(providerId: ProviderId): ProviderWorkspaceRegistration {

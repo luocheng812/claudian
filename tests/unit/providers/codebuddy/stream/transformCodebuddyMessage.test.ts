@@ -261,6 +261,7 @@ describe('transformSDKMessage', () => {
         id: 'parent-tool-123',
         content: 'File content here',
         isError: false,
+        toolUseResult: 'File content here',
       });
     });
 

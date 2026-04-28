@@ -36,7 +36,7 @@ export const codebuddyChatUIConfig: ProviderChatUIConfig = {
   ownsModel(model: string, settings: Record<string, unknown>): boolean {
     const codebuddySettings = getCodebuddyProviderSettings(settings);
     return ALL_CODEBUDDY_MODELS.some((m) => m.id === model) ||
-      codebuddySettings.customModels.split('\n').some((m) => m.trim() === model);
+      codebuddySettings.customModels.split('\n').some((m) => m.trim() === model && m.trim() !== '');
   },
 
   isAdaptiveReasoningModel(_model: string): boolean {

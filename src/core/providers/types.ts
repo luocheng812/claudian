@@ -18,6 +18,7 @@ import type {
 } from '../types';
 import type { ProviderId } from '../types/provider';
 import type { ProviderCommandCatalog } from './commands/ProviderCommandCatalog';
+import type { SettingsBag } from './settings/SettingsBag';
 
 export type { ProviderId } from '../types/provider';
 
@@ -55,7 +56,7 @@ export interface CreateChatRuntimeOptions {
 export interface ProviderRegistration {
   displayName: string;
   blankTabOrder: number;
-  isEnabled: (settings: Record<string, unknown>) => boolean;
+  isEnabled: (settings: SettingsBag) => boolean;
   capabilities: ProviderCapabilities;
   environmentKeyPatterns?: RegExp[];
   chatUIConfig: ProviderChatUIConfig;
@@ -71,11 +72,11 @@ export interface ProviderRegistration {
 
 export interface ProviderSettingsReconciler {
   reconcileModelWithEnvironment(
-    settings: Record<string, unknown>,
+    settings: SettingsBag,
     conversations: Conversation[],
   ): { changed: boolean; invalidatedConversations: Conversation[] };
 
-  normalizeModelVariantSettings(settings: Record<string, unknown>): boolean;
+  normalizeModelVariantSettings(settings: SettingsBag): boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -208,10 +209,10 @@ export interface ProviderServiceTierToggleConfig {
 /** Static UI configuration owned by the provider (model list, reasoning, context window). */
 export interface ProviderChatUIConfig {
   /** Model options for the selector dropdown. Provider extracts what it needs from the settings bag. */
-  getModelOptions(settings: Record<string, unknown>): ProviderUIOption[];
+  getModelOptions(settings: SettingsBag): ProviderUIOption[];
 
   /** Whether this provider owns the given model id. */
-  ownsModel(model: string, settings: Record<string, unknown>): boolean;
+  ownsModel(model: string, settings: SettingsBag): boolean;
 
   /** Whether the model uses adaptive reasoning (effort levels vs token budgets). */
   isAdaptiveReasoningModel(model: string): boolean;
@@ -232,7 +233,7 @@ export interface ProviderChatUIConfig {
   applyModelDefaults(model: string, settings: unknown): void;
 
   /** Normalize model variant based on visibility flags. Provider extracts what it needs from the settings bag. */
-  normalizeModelVariant(model: string, settings: Record<string, unknown>): string;
+  normalizeModelVariant(model: string, settings: SettingsBag): string;
 
   /** Extract custom model IDs from parsed environment variables. Used for per-model context limit UI. */
   getCustomModelIds(envVars: Record<string, string>): Set<string>;
@@ -241,10 +242,10 @@ export interface ProviderChatUIConfig {
   getPermissionModeToggle?(): ProviderPermissionModeToggleConfig | null;
 
   /** Optional service-tier toggle descriptor. Return null when the provider exposes no fast/standard UI. */
-  getServiceTierToggle?(settings: Record<string, unknown>): ProviderServiceTierToggleConfig | null;
+  getServiceTierToggle?(settings: SettingsBag): ProviderServiceTierToggleConfig | null;
 
   /** Whether the provider enables the shared bang-bash input mode. */
-  isBangBashEnabled?(settings: Record<string, unknown>): boolean;
+  isBangBashEnabled?(settings: SettingsBag): boolean;
 
   /** SVG icon for the provider (shown next to model names in selectors). */
   getProviderIcon?(): ProviderIconSvg | null;
@@ -255,7 +256,7 @@ export interface ProviderChatUIConfig {
 // ---------------------------------------------------------------------------
 
 export interface ProviderCliResolver {
-  resolveFromSettings(settings: Record<string, unknown>): string | null;
+  resolveFromSettings(settings: SettingsBag): string | null;
   reset(): void;
 }
 

@@ -81,6 +81,8 @@ export interface Conversation {
   usage?: UsageInfo;
   /** Status of AI title generation. */
   titleGenerationStatus?: 'pending' | 'success' | 'failed';
+  /** Whether this conversation is pinned to the top of the history list. */
+  isPinned?: boolean;
   /** UI-enabled MCP servers for this session (context-saving servers activated via selector). */
   enabledMcpServers?: string[];
   /** Assistant checkpoint identifier for resumeAtMessageId after rewind. */
@@ -100,6 +102,8 @@ export interface ConversationMeta {
   preview: string;
   /** Status of AI title generation. */
   titleGenerationStatus?: 'pending' | 'success' | 'failed';
+  /** Whether this conversation is pinned to the top of the history list. */
+  isPinned?: boolean;
 }
 
 /**

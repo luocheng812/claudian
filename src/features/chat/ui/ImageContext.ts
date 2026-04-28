@@ -5,6 +5,18 @@ import type { ImageAttachment, ImageMediaType } from '../../../core/types';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
+const TEXT_EXTENSIONS = ['.txt', '.md', '.markdown', '.js', '.ts', '.jsx', '.tsx', '.json', '.yaml', '.yml', '.py', '.rb', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.cs', '.php', '.swift', '.kt', '.scala', '.sh', '.bash', '.zsh', '.fish', '.ps1', '.sql', '.html', '.css', '.scss', '.sass', '.less', '.xml', '.svg', '.csv', '.log', '.conf', '.cfg', '.ini', '.toml', '.dockerfile', '.gitignore', '.env'];
+
+function isTextFile(filename: string): boolean {
+  const ext = path.extname(filename).toLowerCase();
+  if (TEXT_EXTENSIONS.includes(ext)) return true;
+  // Files without extension that look like text
+  const base = path.basename(filename);
+  if (!ext && base.includes('.')) return false;
+  if (!ext) return true; // Assume text for files without extension
+  return false;
+}
+
 const IMAGE_EXTENSIONS: Record<string, ImageMediaType> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -15,6 +27,14 @@ const IMAGE_EXTENSIONS: Record<string, ImageMediaType> = {
 
 export interface ImageContextCallbacks {
   onImagesChanged: () => void;
+  onTextFilesChanged?: (files: TextFileAttachment[]) => void;
+}
+
+export interface TextFileAttachment {
+  id: string;
+  name: string;
+  content: string;
+  size: number;
 }
 
 export class ImageContextManager {
@@ -25,6 +45,7 @@ export class ImageContextManager {
   private inputEl: HTMLTextAreaElement;
   private dropOverlay: HTMLElement | null = null;
   private attachedImages: Map<string, ImageAttachment> = new Map();
+  private attachedTextFiles: Map<string, TextFileAttachment> = new Map();
   private enabled = true;
 
   constructor(
@@ -51,8 +72,9 @@ export class ImageContextManager {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled && this.attachedImages.size > 0) {
+    if (!enabled && (this.attachedImages.size > 0 || this.attachedTextFiles.size > 0)) {
       this.clearImages();
+      this.clearTextFiles();
     }
   }
 
@@ -62,6 +84,24 @@ export class ImageContextManager {
 
   hasImages(): boolean {
     return this.attachedImages.size > 0;
+  }
+
+  getAttachedTextFiles(): TextFileAttachment[] {
+    return Array.from(this.attachedTextFiles.values());
+  }
+
+  hasTextFiles(): boolean {
+    return this.attachedTextFiles.size > 0;
+  }
+
+  clearTextFiles() {
+    this.attachedTextFiles.clear();
+    this.callbacks.onTextFilesChanged?.([]);
+  }
+
+  clearAllAttachments() {
+    this.clearImages();
+    this.clearTextFiles();
   }
 
   clearImages() {
@@ -163,6 +203,8 @@ export class ImageContextManager {
       const file = files[i];
       if (this.isImageFile(file)) {
         await this.addImageFromFile(file, 'drop');
+      } else if (isTextFile(file.name)) {
+        await this.addTextFileFromFile(file, 'drop');
       }
     }
   }
@@ -230,6 +272,36 @@ export class ImageContextManager {
       return true;
     } catch (error) {
       this.notifyImageError('Failed to attach image.', error);
+      return false;
+    }
+  }
+
+  private async addTextFileFromFile(file: File, source: 'paste' | 'drop'): Promise<boolean> {
+    if (!this.enabled) {
+      new Notice('File attachments are not supported by this provider.');
+      return false;
+    }
+
+    if (file.size > MAX_IMAGE_SIZE) {
+      new Notice(`Text file exceeds ${this.formatSize(MAX_IMAGE_SIZE)} limit.`);
+      return false;
+    }
+
+    try {
+      const text = await file.text();
+      const attachment: TextFileAttachment = {
+        id: this.generateId(),
+        name: file.name,
+        content: text,
+        size: file.size,
+      };
+
+      this.attachedTextFiles.set(attachment.id, attachment);
+      this.callbacks.onTextFilesChanged?.(this.getAttachedTextFiles());
+      new Notice(`Attached text file: ${file.name}`);
+      return true;
+    } catch (error) {
+      new Notice(`Failed to read text file: ${file.name}`);
       return false;
     }
   }

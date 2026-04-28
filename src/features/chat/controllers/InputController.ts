@@ -3,7 +3,6 @@ import { Notice } from 'obsidian';
 import {
   type BuiltInCommand,
   detectBuiltInCommand,
-  isBuiltInCommandSupported,
 } from '../../../core/commands/builtInCommands';
 import { ProviderRegistry } from '../../../core/providers/ProviderRegistry';
 import {
@@ -16,51 +15,38 @@ import {
 import type { ChatRuntime } from '../../../core/runtime/ChatRuntime';
 import type {
   ApprovalCallbackOptions,
-  ApprovalDecisionOption,
   ChatTurnRequest,
 } from '../../../core/runtime/types';
 import { TOOL_EXIT_PLAN_MODE } from '../../../core/tools/toolNames';
 import type { ApprovalDecision, ChatMessage, ExitPlanModeDecision, StreamChunk } from '../../../core/types';
 import type ClaudianPlugin from '../../../main';
-import { ResumeSessionDropdown } from '../../../shared/components/ResumeSessionDropdown';
-import { InstructionModal } from '../../../shared/modals/InstructionConfirmModal';
 import type { BrowserSelectionContext } from '../../../utils/browser';
 import type { CanvasSelectionContext } from '../../../utils/canvas';
 import { formatDurationMmSs } from '../../../utils/date';
 import type { EditorSelectionContext } from '../../../utils/editor';
-import { appendMarkdownSnippet } from '../../../utils/markdown';
 import { COMPLETION_FLAVOR_WORDS } from '../constants';
-import { type InlineAskQuestionConfig, InlineAskUserQuestion } from '../rendering/InlineAskUserQuestion';
-import { InlineExitPlanMode } from '../rendering/InlineExitPlanMode';
-import { InlinePlanApproval,type PlanApprovalDecision } from '../rendering/InlinePlanApproval';
 import type { MessageRenderer } from '../rendering/MessageRenderer';
-import { setToolIcon, updateToolCallResult } from '../rendering/ToolCallRenderer';
+import type { PlanApprovalDecision } from '../rendering/InlinePlanApproval';
+import { updateToolCallResult } from '../rendering/ToolCallRenderer';
 import type { SubagentManager } from '../services/SubagentManager';
 import type { ChatState } from '../state/ChatState';
 import type { QueuedMessage } from '../state/types';
 import type { FileContextManager } from '../ui/FileContext';
 import type { ImageContextManager } from '../ui/ImageContext';
 import type { AddExternalContextResult, McpServerSelector } from '../ui/InputToolbar';
-import type { InstructionModeManager } from '../ui/InstructionModeManager';
+import type { InstructionModeManager as InstructionModeManagerUI } from '../ui/InstructionModeManager';
 import type { StatusPanel } from '../ui/StatusPanel';
 import type { BrowserSelectionController } from './BrowserSelectionController';
 import type { CanvasSelectionController } from './CanvasSelectionController';
 import type { ConversationController } from './ConversationController';
 import type { SelectionController } from './SelectionController';
 import type { StreamController } from './StreamController';
-
-const APPROVAL_OPTION_MAP: Record<string, ApprovalDecision> = {
-  'Deny': 'deny',
-  'Allow once': 'allow',
-  'Always allow': 'allow-always',
-};
-
-const DEFAULT_APPROVAL_DECISION_OPTIONS: ApprovalDecisionOption[] =
-  Object.entries(APPROVAL_OPTION_MAP).map(([label, decision]) => ({
-    label,
-    value: label,
-    decision,
-  }));
+import { QueueManager } from './input/QueueManager';
+import { BuiltInCommandHandler } from './input/BuiltInCommandHandler';
+import { ApprovalDialogManager } from './input/ApprovalDialogManager';
+import { ResumeSessionManager } from './input/ResumeSessionManager';
+import { TitleGenerationManager } from './input/TitleGenerationManager';
+import { InstructionModeManager } from './input/InstructionModeManager';
 
 export interface InputControllerDeps {
   plugin: ClaudianPlugin;
@@ -81,7 +67,7 @@ export interface InputControllerDeps {
     getExternalContexts: () => string[];
     addExternalContext: (path: string) => AddExternalContextResult;
   } | null;
-  getInstructionModeManager: () => InstructionModeManager | null;
+  getInstructionModeManager: () => InstructionModeManagerUI | null;
   getInstructionRefineService: () => InstructionRefineService | null;
   getTitleGenerationService: () => TitleGenerationService | null;
   getStatusPanel: () => StatusPanel | null;
@@ -101,15 +87,12 @@ export interface InputControllerDeps {
 
 export class InputController {
   private deps: InputControllerDeps;
-  private pendingApprovalInline: InlineAskUserQuestion | null = null;
-  private pendingAskInline: InlineAskUserQuestion | null = null;
-  private pendingExitPlanModeInline: InlineExitPlanMode | null = null;
-  private pendingPlanApproval: InlinePlanApproval | null = null;
-  private pendingPlanApprovalInvalidated = false;
-  private activeResumeDropdown: ResumeSessionDropdown | null = null;
-  private inputContainerHideDepth = 0;
-  private steerInFlight = false;
-  private pendingSteerMessage: QueuedMessage | null = null;
+  private queueManager: QueueManager;
+  private approvalDialogManager: ApprovalDialogManager;
+  private resumeSessionManager: ResumeSessionManager;
+  private builtInCommandHandler: BuiltInCommandHandler;
+  private titleGenerationManager: TitleGenerationManager;
+  private instructionModeManager: InstructionModeManager;
   private activeStreamingAssistantMessage: ChatMessage | null = null;
   private pendingProviderUserMessages: Array<{
     displayContent: string;
@@ -120,8 +103,74 @@ export class InputController {
   private sawInitialProviderUserMessage = false;
   private awaitingProviderAssistantStart = false;
 
+  get steerInFlight() { return this.queueManager.steerInFlight; }
+  set steerInFlight(v: boolean) { this.queueManager.steerInFlight = v; }
+  get pendingSteerMessage() { return this.queueManager.pendingSteerMessage; }
+  set pendingSteerMessage(v: any) { this.queueManager.pendingSteerMessage = v; }
+  get pendingApprovalInline() { return this.approvalDialogManager.pendingApprovalInline; }
+  set pendingApprovalInline(v: any) { this.approvalDialogManager.pendingApprovalInline = v; }
+  get pendingAskInline() { return this.approvalDialogManager.pendingAskInline; }
+  set pendingAskInline(v: any) { this.approvalDialogManager.pendingAskInline = v; }
+  get pendingExitPlanModeInline() { return this.approvalDialogManager.pendingExitPlanModeInline; }
+  set pendingExitPlanModeInline(v: any) { this.approvalDialogManager.pendingExitPlanModeInline = v; }
+  get activeResumeDropdown() { return this.resumeSessionManager.activeResumeDropdown; }
+  set activeResumeDropdown(v: any) { this.resumeSessionManager.activeResumeDropdown = v; }
+
   constructor(deps: InputControllerDeps) {
     this.deps = deps;
+    this.queueManager = new QueueManager({
+      state: deps.state,
+      getInputEl: deps.getInputEl,
+      getImageContextManager: deps.getImageContextManager,
+      getAgentService: deps.getAgentService,
+      getFileContextManager: deps.getFileContextManager,
+      getSubagentManager: deps.getSubagentManager,
+      getActiveCapabilities: () => this.getActiveCapabilities() as ProviderCapabilities & { supportsTurnSteer: boolean },
+      onSteerClick: () => void this.steerQueuedMessage(),
+    });
+    this.approvalDialogManager = new ApprovalDialogManager({
+      streamController: deps.streamController,
+      renderer: deps.renderer,
+      state: deps.state,
+      getInputContainerEl: deps.getInputContainerEl,
+      getActiveCapabilities: () => this.getActiveCapabilities(),
+    });
+    this.resumeSessionManager = new ResumeSessionManager({
+      plugin: deps.plugin,
+      state: deps.state,
+      getInputContainerEl: deps.getInputContainerEl,
+      getInputEl: deps.getInputEl,
+      openConversation: deps.openConversation,
+      conversationController: deps.conversationController,
+    });
+    this.builtInCommandHandler = new BuiltInCommandHandler({
+      plugin: deps.plugin,
+      state: deps.state,
+      renderer: deps.renderer,
+      conversationController: deps.conversationController,
+      getInputEl: deps.getInputEl,
+      getExternalContextSelector: deps.getExternalContextSelector,
+      getAgentService: deps.getAgentService,
+      openConversation: deps.openConversation,
+      onForkAll: deps.onForkAll,
+      generateId: deps.generateId,
+      getActiveProviderId: () => this.getActiveProviderId(),
+      getActiveCapabilities: () => this.getActiveCapabilities(),
+      showResumeDropdown: () => this.resumeSessionManager.showResumeDropdown(),
+    });
+    this.titleGenerationManager = new TitleGenerationManager({
+      plugin: deps.plugin,
+      state: deps.state,
+      conversationController: deps.conversationController,
+      getTitleGenerationService: deps.getTitleGenerationService,
+      getAgentService: deps.getAgentService,
+      getActiveProviderId: () => this.getActiveProviderId(),
+    });
+    this.instructionModeManager = new InstructionModeManager({
+      plugin: deps.plugin,
+      getInstructionRefineService: deps.getInstructionRefineService,
+      getInstructionModeManager: deps.getInstructionModeManager,
+    });
   }
 
   private getAgentService(): ChatRuntime | null {
@@ -195,6 +244,29 @@ export class InputController {
     const content = (contentOverride ?? inputEl.value).trim();
     const hasImages = imageContextManager?.hasImages() ?? false;
     if (!content && !hasImages) return;
+
+    // Save to input history for up/down arrow navigation
+    if (shouldUseInput && content) {
+      state.pushInputHistory(content);
+    }
+
+    // Warn if context window is approaching limit
+    const usage = state.usage;
+    if (usage && usage.percentage > 85) {
+      new Notice(`Context window at ${usage.percentage}%. Run /compact to free up space.`, 5000);
+    }
+
+    // Auto-compact if context window exceeds threshold (95%)
+    if (usage && usage.percentage > 95 && !content.startsWith('/compact')) {
+      const shouldAutoCompact = confirm(`Context window is at ${usage.percentage}%. Auto-run /compact to free up space?`);
+      if (shouldAutoCompact) {
+        if (shouldUseInput) {
+          inputEl.value = '/compact';
+        }
+        await this.sendMessage({ ...options, content: '/compact' });
+        return;
+      }
+    }
 
     // Check for built-in commands first (e.g., /clear, /new, /add-dir)
     const builtInCmd = detectBuiltInCommand(content);
@@ -523,94 +595,25 @@ export class InputController {
   // ============================================
 
   updateQueueIndicator(): void {
-    const { state } = this.deps;
-    const indicatorEl = state.queueIndicatorEl;
-    if (!indicatorEl) return;
-
-    indicatorEl.empty();
-
-    const visibleQueuedMessage = state.queuedMessage ?? this.pendingSteerMessage;
-    if (visibleQueuedMessage) {
-      const isPendingSteerOnly = !state.queuedMessage && !!this.pendingSteerMessage;
-      indicatorEl.createSpan({
-        cls: 'claudian-queue-indicator-text',
-        text: `${isPendingSteerOnly ? '⌙ Steering: ' : '⌙ Queued: '}${this.getQueuedMessageDisplay(visibleQueuedMessage)}`,
-      });
-
-      if (state.queuedMessage && this.canSteerQueuedMessage()) {
-        const steerButton = indicatorEl.createEl('button', {
-          cls: 'claudian-queue-indicator-action',
-          text: this.steerInFlight ? 'Steering...' : 'Steer Now',
-        });
-        steerButton.setAttribute('type', 'button');
-        if (this.steerInFlight) {
-          steerButton.setAttribute('disabled', 'true');
-        } else {
-          steerButton.addEventListener('click', (event) => {
-            event.stopPropagation();
-            void this.steerQueuedMessage();
-          });
-        }
-      }
-
-      indicatorEl.style.display = 'flex';
-      return;
-    }
-
-    indicatorEl.style.display = 'none';
+    this.queueManager.updateQueueIndicator();
   }
 
   clearQueuedMessage(): void {
-    const { state } = this.deps;
-    state.queuedMessage = null;
-    this.updateQueueIndicator();
-  }
-
-  private restoreMessageToInput(message: QueuedMessage | null): void {
-    if (!message) return;
-
-    const { content, images } = message;
-    const inputEl = this.deps.getInputEl();
-    inputEl.value = content;
-    if (images && images.length > 0) {
-      this.deps.getImageContextManager()?.setImages(images);
-    }
+    this.queueManager.clearQueuedMessage();
   }
 
   private restorePendingMessagesToInput(): void {
-    const { state } = this.deps;
-    const combinedMessage = this.mergePendingMessages(
-      this.pendingSteerMessage,
-      state.queuedMessage,
-    );
-    this.restoreMessageToInput(combinedMessage);
-    state.queuedMessage = null;
-    this.clearPendingSteerState();
-    this.updateQueueIndicator();
+    this.queueManager.restorePendingMessagesToInput();
   }
 
   private processQueuedMessage(): void {
-    const { state } = this.deps;
-    if (!state.queuedMessage) return;
-
-    const { content, images, editorContext, browserContext, canvasContext } = state.queuedMessage;
-    state.queuedMessage = null;
-    this.updateQueueIndicator();
-
-    const inputEl = this.deps.getInputEl();
-    inputEl.value = content;
-    if (images && images.length > 0) {
-      this.deps.getImageContextManager()?.setImages(images);
-    }
-
-    setTimeout(
-      () => this.sendMessage({
-        editorContextOverride: editorContext,
-        browserContextOverride: browserContext ?? null,
-        canvasContextOverride: canvasContext,
-      }),
-      0
-    );
+    this.queueManager.processQueuedMessage((opts) => {
+      this.sendMessage({
+        editorContextOverride: opts.editorContextOverride as EditorSelectionContext | null | undefined,
+        browserContextOverride: opts.browserContextOverride as BrowserSelectionContext | null | undefined,
+        canvasContextOverride: opts.canvasContextOverride as CanvasSelectionContext | null | undefined,
+      });
+    });
   }
 
   private buildTurnSubmission(options: {
@@ -648,9 +651,19 @@ export class InputController {
 
     const externalContextPaths = externalContextSelector?.getExternalContexts();
     const isCompact = /^\/compact(\s|$)/i.test(options.content);
-    const transformedText = !isCompact && fileContextManager
+    let transformedText = !isCompact && fileContextManager
       ? fileContextManager.transformContextMentions(options.content)
       : options.content;
+
+    // Append text file contents if any
+    const textFiles = this.deps.getImageContextManager?.()?.getAttachedTextFiles?.() || [];
+    if (textFiles.length > 0 && !isCompact) {
+      const fileContents = textFiles.map(f =>
+        `--- File: ${f.name} ---\n${f.content}\n--- End of ${f.name} ---`
+      ).join('\n\n');
+      transformedText = `${transformedText}\n\n${fileContents}`;
+    }
+
     const enabledMcpServers = mcpServerSelector?.getEnabledServers();
 
     return {
@@ -672,172 +685,39 @@ export class InputController {
     };
   }
 
-  private getQueuedMessageDisplay(message: QueuedMessage | null): string {
-    if (!message) {
-      return '';
-    }
-
-    const rawContent = message.content.trim();
-    const preview = rawContent.length > 40
-      ? rawContent.slice(0, 40) + '...'
-      : rawContent;
-    const hasImages = (message.images?.length ?? 0) > 0;
-
-    if (hasImages) {
-      return preview ? `${preview} [images]` : '[images]';
-    }
-
-    return preview;
-  }
-
-  private canSteerQueuedMessage(): boolean {
-    const agentService = this.getAgentService();
-    return this.deps.state.isStreaming
-      && this.getActiveCapabilities().supportsTurnSteer === true
-      && typeof agentService?.steer === 'function';
-  }
-
-  private cloneQueuedMessage(message: QueuedMessage): QueuedMessage {
-    return {
-      ...message,
-      images: message.images ? [...message.images] : undefined,
-    };
-  }
-
-  private mergePendingMessages(
-    first: QueuedMessage | null,
-    second: QueuedMessage | null,
-  ): QueuedMessage | null {
-    if (first && second) {
-      return this.mergeQueuedMessages(first, second);
-    }
-
-    if (first) {
-      return this.cloneQueuedMessage(first);
-    }
-
-    if (second) {
-      return this.cloneQueuedMessage(second);
-    }
-
-    return null;
-  }
-
   private clearPendingSteerState(): void {
-    this.pendingSteerMessage = null;
-    this.steerInFlight = false;
+    this.queueManager.clearPendingSteerState();
   }
 
   private restorePendingSteerMessageToQueue(): void {
-    if (!this.pendingSteerMessage) {
-      return;
-    }
-
-    const { state } = this.deps;
-    const pendingSteerMessage = this.cloneQueuedMessage(this.pendingSteerMessage);
-    this.clearPendingSteerState();
-    state.queuedMessage = state.queuedMessage
-      ? this.mergeQueuedMessages(pendingSteerMessage, state.queuedMessage)
-      : pendingSteerMessage;
-    this.updateQueueIndicator();
+    this.queueManager.restorePendingSteerMessageToQueue();
   }
 
   private mergeQueuedMessages(
     existing: QueuedMessage | null,
     incoming: QueuedMessage,
   ): QueuedMessage {
-    if (!existing) {
-      return {
-        ...incoming,
-        images: incoming.images ? [...incoming.images] : undefined,
-      };
-    }
-
-    const contentParts = [existing.content, incoming.content].filter(part => part.length > 0);
-
-    return {
-      content: contentParts.join('\n\n'),
-      images: [...(existing.images || []), ...(incoming.images || [])].filter(Boolean).length > 0
-        ? [...(existing.images || []), ...(incoming.images || [])]
-        : undefined,
-      editorContext: incoming.editorContext,
-      browserContext: incoming.browserContext,
-      canvasContext: incoming.canvasContext,
-    };
+    return this.queueManager.mergeQueuedMessages(existing, incoming);
   }
 
-  private async steerQueuedMessage(): Promise<void> {
-    if (this.steerInFlight) {
-      return;
-    }
-
-    const { state } = this.deps;
-    const agentService = this.getAgentService();
-    if (!state.queuedMessage || !this.canSteerQueuedMessage() || !agentService?.steer) {
-      return;
-    }
-
-    const queuedMessage = this.cloneQueuedMessage(state.queuedMessage);
-    state.queuedMessage = null;
-    this.pendingSteerMessage = queuedMessage;
-    this.steerInFlight = true;
-    this.updateQueueIndicator();
-
-    try {
-      const { displayContent, turnRequest } = this.buildTurnSubmission({
-        content: queuedMessage.content,
-        images: queuedMessage.images,
-        editorContextOverride: queuedMessage.editorContext,
-        browserContextOverride: queuedMessage.browserContext ?? null,
-        canvasContextOverride: queuedMessage.canvasContext,
-      });
-
-      const preparedTurn = agentService.prepareTurn(turnRequest);
-      const accepted = await agentService.steer(preparedTurn);
-      if (state.cancelRequested || !this.pendingSteerMessage) {
-        return;
-      }
-      if (!accepted) {
-        this.restoreQueuedMessageAfterSteerFailure(queuedMessage);
-        return;
-      }
-
-      this.deps.getFileContextManager()?.markCurrentNoteSent();
-
-      this.pendingProviderUserMessages.push({
-        displayContent,
-        persistedContent: preparedTurn.persistedContent,
-        currentNote: preparedTurn.isCompact
-          ? undefined
-          : preparedTurn.request.currentNotePath,
-        images: queuedMessage.images,
-      });
-    } catch {
-      this.restoreQueuedMessageAfterSteerFailure(queuedMessage);
-      new Notice('Failed to steer the queued Codex message. It is still available.');
-    }
-  }
-
-  private restoreQueuedMessageAfterSteerFailure(
-    message: QueuedMessage,
-  ): void {
-    const { state } = this.deps;
-    this.clearPendingSteerState();
-    if (state.cancelRequested) {
-      this.updateQueueIndicator();
-      return;
-    }
-
-    if (state.isStreaming) {
-      state.queuedMessage = state.queuedMessage
-        ? this.mergeQueuedMessages(message, state.queuedMessage)
-        : message;
-      this.updateQueueIndicator();
-      return;
-    }
-
-    this.restoreMessageToInput(message);
-    this.updateQueueIndicator();
+  private steerQueuedMessage(): Promise<void> {
+    return this.queueManager.steerQueuedMessage(
+      (opts) => this.buildTurnSubmission({
+        content: opts.content as string,
+        images: opts.images as ChatMessage['images'],
+        editorContextOverride: opts.editorContextOverride as EditorSelectionContext | null | undefined,
+        browserContextOverride: opts.browserContextOverride as BrowserSelectionContext | null | undefined,
+        canvasContextOverride: opts.canvasContextOverride as CanvasSelectionContext | null | undefined,
+      }),
+      (displayContent, persistedContent, currentNote, images) => {
+        this.pendingProviderUserMessages.push({
+          displayContent,
+          persistedContent,
+          currentNote,
+          images,
+        });
+      },
+    );
   }
 
   private activateStreamingAssistantMessage(message: ChatMessage): void {
@@ -983,83 +863,8 @@ export class InputController {
   // Title Generation
   // ============================================
 
-  /**
-   * Triggers AI title generation after first user message.
-   * Handles setting fallback title, firing async generation, and updating UI.
-   */
-  private async triggerTitleGeneration(): Promise<void> {
-    const { plugin, state, conversationController } = this.deps;
-
-    if (state.messages.length !== 1) {
-      return;
-    }
-
-    if (!state.currentConversationId) {
-      const sessionId = this.getAgentService()?.getSessionId() ?? undefined;
-      const conversation = await plugin.createConversation({
-        providerId: this.getActiveProviderId(),
-        sessionId,
-      });
-      state.currentConversationId = conversation.id;
-    }
-
-    // Find first user message by role (not by index)
-    const firstUserMsg = state.messages.find(m => m.role === 'user');
-
-    if (!firstUserMsg) {
-      return;
-    }
-
-    const userContent = firstUserMsg.displayContent || firstUserMsg.content;
-
-    // Set immediate fallback title
-    const fallbackTitle = conversationController.generateFallbackTitle(userContent);
-    await plugin.renameConversation(state.currentConversationId, fallbackTitle);
-
-    if (!plugin.settings.enableAutoTitleGeneration) {
-      return;
-    }
-
-    // Fire async AI title generation only if service available
-    const titleService = this.deps.getTitleGenerationService();
-    if (!titleService) {
-      // No titleService, just keep the fallback title with no status
-      return;
-    }
-
-    // Mark as pending only when we're actually starting generation
-    await plugin.updateConversation(state.currentConversationId, { titleGenerationStatus: 'pending' });
-    conversationController.updateHistoryDropdown();
-
-    const convId = state.currentConversationId;
-    const expectedTitle = fallbackTitle; // Store to check if user renamed during generation
-
-    titleService.generateTitle(
-      convId,
-      userContent,
-      async (conversationId, result) => {
-        // Check if conversation still exists and user hasn't manually renamed
-        const currentConv = await plugin.getConversationById(conversationId);
-        if (!currentConv) return;
-
-        // Only apply AI title if user hasn't manually renamed (title still matches fallback)
-        const userManuallyRenamed = currentConv.title !== expectedTitle;
-
-        if (result.success && !userManuallyRenamed) {
-          await plugin.renameConversation(conversationId, result.title);
-          await plugin.updateConversation(conversationId, { titleGenerationStatus: 'success' });
-        } else if (!userManuallyRenamed) {
-          // Keep fallback title, mark as failed (only if user hasn't renamed)
-          await plugin.updateConversation(conversationId, { titleGenerationStatus: 'failed' });
-        } else {
-          // User manually renamed, clear the status (user's choice takes precedence)
-          await plugin.updateConversation(conversationId, { titleGenerationStatus: undefined });
-        }
-        conversationController.updateHistoryDropdown();
-      }
-    ).catch(() => {
-      // Silently ignore title generation errors
-    });
+  private triggerTitleGeneration(): Promise<void> {
+    return this.titleGenerationManager.triggerTitleGeneration();
   }
 
   // ============================================
@@ -1094,424 +899,55 @@ export class InputController {
   // Instruction Mode
   // ============================================
 
-  async handleInstructionSubmit(rawInstruction: string): Promise<void> {
-    const { plugin } = this.deps;
-
-    const instructionRefineService = this.deps.getInstructionRefineService();
-    const instructionModeManager = this.deps.getInstructionModeManager();
-
-    if (!instructionRefineService) return;
-
-    const existingPrompt = plugin.settings.systemPrompt;
-    let modal: InstructionModal | null = null;
-    let wasCancelled = false;
-
-    try {
-      modal = new InstructionModal(
-        plugin.app,
-        rawInstruction,
-        {
-          onAccept: async (finalInstruction) => {
-            const currentPrompt = plugin.settings.systemPrompt;
-            plugin.settings.systemPrompt = appendMarkdownSnippet(currentPrompt, finalInstruction);
-            await plugin.saveSettings();
-
-            new Notice('Instruction added to custom system prompt');
-            instructionModeManager?.clear();
-          },
-          onReject: () => {
-            wasCancelled = true;
-            instructionRefineService.cancel();
-            instructionModeManager?.clear();
-          },
-          onClarificationSubmit: async (response) => {
-            const result = await instructionRefineService.continueConversation(response);
-
-            if (wasCancelled) {
-              return;
-            }
-
-            if (!result.success) {
-              if (result.error === 'Cancelled') {
-                return;
-              }
-              new Notice(result.error || 'Failed to process response');
-              modal?.showError(result.error || 'Failed to process response');
-              return;
-            }
-
-            if (result.clarification) {
-              modal?.showClarification(result.clarification);
-            } else if (result.refinedInstruction) {
-              modal?.showConfirmation(result.refinedInstruction);
-            }
-          }
-        }
-      );
-      modal.open();
-
-      instructionRefineService.resetConversation();
-      const result = await instructionRefineService.refineInstruction(
-        rawInstruction,
-        existingPrompt
-      );
-
-      if (wasCancelled) {
-        return;
-      }
-
-      if (!result.success) {
-        if (result.error === 'Cancelled') {
-          instructionModeManager?.clear();
-          return;
-        }
-        new Notice(result.error || 'Failed to refine instruction');
-        modal.showError(result.error || 'Failed to refine instruction');
-        instructionModeManager?.clear();
-        return;
-      }
-
-      if (result.clarification) {
-        modal.showClarification(result.clarification);
-      } else if (result.refinedInstruction) {
-        modal.showConfirmation(result.refinedInstruction);
-      } else {
-        new Notice('No instruction received');
-        modal.showError('No instruction received');
-        instructionModeManager?.clear();
-      }
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-      new Notice(`Error: ${errorMsg}`);
-      modal?.showError(errorMsg);
-      instructionModeManager?.clear();
-    }
+  handleInstructionSubmit(rawInstruction: string): Promise<void> {
+    return this.instructionModeManager.handleInstructionSubmit(rawInstruction);
   }
 
   // ============================================
   // Approval Dialogs
   // ============================================
 
-  async handleApprovalRequest(
+  handleApprovalRequest(
     toolName: string,
     _input: Record<string, unknown>,
     description: string,
     approvalOptions?: ApprovalCallbackOptions,
   ): Promise<ApprovalDecision> {
-    const inputContainerEl = this.deps.getInputContainerEl();
-    const parentEl = inputContainerEl.parentElement;
-    if (!parentEl) {
-      throw new Error('Input container is detached from DOM');
-    }
-
-    // Build header element, then detach — InlineAskUserQuestion will re-attach it
-    const headerEl = parentEl.createDiv({ cls: 'claudian-ask-approval-info' });
-    headerEl.remove();
-
-    const toolEl = headerEl.createDiv({ cls: 'claudian-ask-approval-tool' });
-    const iconEl = toolEl.createSpan({ cls: 'claudian-ask-approval-icon' });
-    iconEl.setAttribute('aria-hidden', 'true');
-    setToolIcon(iconEl, toolName);
-    toolEl.createSpan({ text: toolName, cls: 'claudian-ask-approval-tool-name' });
-
-    if (approvalOptions?.decisionReason) {
-      headerEl.createDiv({ text: approvalOptions.decisionReason, cls: 'claudian-ask-approval-reason' });
-    }
-    if (approvalOptions?.blockedPath) {
-      headerEl.createDiv({ text: approvalOptions.blockedPath, cls: 'claudian-ask-approval-blocked-path' });
-    }
-    if (approvalOptions?.agentID) {
-      headerEl.createDiv({ text: `Agent: ${approvalOptions.agentID}`, cls: 'claudian-ask-approval-agent' });
-    }
-
-    headerEl.createDiv({ text: description, cls: 'claudian-ask-approval-desc' });
-
-    const decisionOptions = approvalOptions?.decisionOptions ?? DEFAULT_APPROVAL_DECISION_OPTIONS;
-    const optionDecisionMap = new Map<string, ApprovalDecision>();
-    const questionOptions = decisionOptions.map((option, index) => {
-      const value = option.value || `approval-option-${index}`;
-      if (option.decision) {
-        optionDecisionMap.set(value, option.decision);
-      }
-      return {
-        label: option.label,
-        description: option.description ?? '',
-        value,
-      };
-    });
-    const input = {
-      questions: [{
-        question: 'Allow this action?',
-        options: questionOptions,
-        isOther: false,
-        isSecret: false,
-      }],
-    };
-
-    const result = await this.showInlineQuestion(
-      parentEl,
-      inputContainerEl,
-      input,
-      (inline) => { this.pendingApprovalInline = inline; },
-      undefined,
-      { title: 'Permission required', headerEl, showCustomInput: false, immediateSelect: true },
-    );
-
-    if (!result) return 'cancel';
-    const selected = Object.values(result)[0];
-    const selectedValue = Array.isArray(selected) ? selected[0] : selected;
-    if (typeof selectedValue !== 'string') {
-      new Notice(`Unexpected approval selection: "${String(selectedValue)}"`);
-      return 'cancel';
-    }
-
-    const decision = optionDecisionMap.get(selectedValue);
-    if (decision) {
-      return decision;
-    }
-
-    return {
-      type: 'select-option',
-      value: selectedValue,
-    };
+    return this.approvalDialogManager.handleApprovalRequest(toolName, _input, description, approvalOptions);
   }
 
-  async handleAskUserQuestion(
+  handleAskUserQuestion(
     input: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<Record<string, string | string[]> | null> {
-    const inputContainerEl = this.deps.getInputContainerEl();
-    const parentEl = inputContainerEl.parentElement;
-    if (!parentEl) {
-      throw new Error('Input container is detached from DOM');
-    }
-
-    return this.showInlineQuestion(
-      parentEl,
-      inputContainerEl,
-      input,
-      (inline) => { this.pendingAskInline = inline; },
-      signal,
-    );
+    return this.approvalDialogManager.handleAskUserQuestion(input, signal);
   }
 
-  private showInlineQuestion(
-    parentEl: HTMLElement,
-    inputContainerEl: HTMLElement,
-    input: Record<string, unknown>,
-    setPending: (inline: InlineAskUserQuestion | null) => void,
-    signal?: AbortSignal,
-    config?: InlineAskQuestionConfig,
-  ): Promise<Record<string, string | string[]> | null> {
-    this.deps.streamController.hideThinkingIndicator();
-    this.hideInputContainer(inputContainerEl);
-
-    return new Promise<Record<string, string | string[]> | null>((resolve, reject) => {
-      const inline = new InlineAskUserQuestion(
-        parentEl,
-        input,
-        (result: Record<string, string | string[]> | null) => {
-          setPending(null);
-          this.restoreInputContainer(inputContainerEl);
-          resolve(result);
-        },
-        signal,
-        config,
-      );
-      setPending(inline);
-      try {
-        inline.render();
-      } catch (err) {
-        setPending(null);
-        this.restoreInputContainer(inputContainerEl);
-        reject(err);
-      }
-    });
-  }
-
-  async handleExitPlanMode(
+  handleExitPlanMode(
     input: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<ExitPlanModeDecision | null> {
-    const { state, streamController } = this.deps;
-    const inputContainerEl = this.deps.getInputContainerEl();
-    const parentEl = inputContainerEl.parentElement;
-    if (!parentEl) {
-      throw new Error('Input container is detached from DOM');
-    }
-
-    streamController.hideThinkingIndicator();
-    this.hideInputContainer(inputContainerEl);
-
-    const enrichedInput = state.planFilePath
-      ? { ...input, planFilePath: state.planFilePath }
-      : input;
-
-    const renderContent = (el: HTMLElement, markdown: string) =>
-      this.deps.renderer.renderContent(el, markdown);
-
-    const planPathPrefix = this.getActiveCapabilities().planPathPrefix;
-
-    return new Promise<ExitPlanModeDecision | null>((resolve, reject) => {
-      const inline = new InlineExitPlanMode(
-        parentEl,
-        enrichedInput,
-        (decision: ExitPlanModeDecision | null) => {
-          this.pendingExitPlanModeInline = null;
-          this.restoreInputContainer(inputContainerEl);
-          resolve(decision);
-        },
-        signal,
-        renderContent,
-        planPathPrefix,
-      );
-      this.pendingExitPlanModeInline = inline;
-      try {
-        inline.render();
-      } catch (err) {
-        this.pendingExitPlanModeInline = null;
-        this.restoreInputContainer(inputContainerEl);
-        reject(err);
-      }
-    });
+    return this.approvalDialogManager.handleExitPlanMode(input, signal);
   }
 
   dismissPendingApprovalPrompt(): void {
-    if (this.pendingApprovalInline) {
-      this.pendingApprovalInline.destroy();
-      this.pendingApprovalInline = null;
-    }
+    this.approvalDialogManager.dismissPendingApprovalPrompt();
   }
 
   dismissPendingApproval(): void {
-    this.dismissPendingApprovalPrompt();
-    if (this.pendingAskInline) {
-      this.pendingAskInline.destroy();
-      this.pendingAskInline = null;
-    }
-    if (this.pendingExitPlanModeInline) {
-      this.pendingExitPlanModeInline.destroy();
-      this.pendingExitPlanModeInline = null;
-    }
-    this.dismissPendingPlanApproval(true);
-    this.resetInputContainerVisibility();
+    this.approvalDialogManager.dismissPendingApproval();
   }
 
   private showPlanApproval(): Promise<{ decision: PlanApprovalDecision | null; invalidated: boolean }> {
-    const inputContainerEl = this.deps.getInputContainerEl();
-    const parentEl = inputContainerEl.parentElement;
-    if (!parentEl) {
-      return Promise.resolve({ decision: null, invalidated: false });
-    }
-
-    this.hideInputContainer(inputContainerEl);
-    this.pendingPlanApprovalInvalidated = false;
-
-    return new Promise<{ decision: PlanApprovalDecision | null; invalidated: boolean }>((resolve, reject) => {
-      const inline = new InlinePlanApproval(
-        parentEl,
-        (decision: PlanApprovalDecision | null) => {
-          const invalidated = this.pendingPlanApprovalInvalidated;
-          this.pendingPlanApprovalInvalidated = false;
-          this.pendingPlanApproval = null;
-          this.restoreInputContainer(inputContainerEl);
-          resolve({ decision, invalidated });
-        },
-      );
-      this.pendingPlanApproval = inline;
-      try {
-        inline.render();
-      } catch (err) {
-        this.pendingPlanApproval = null;
-        this.pendingPlanApprovalInvalidated = false;
-        this.restoreInputContainer(inputContainerEl);
-        reject(err);
-      }
-    });
-  }
-
-  private dismissPendingPlanApproval(invalidated: boolean): void {
-    if (!this.pendingPlanApproval) {
-      return;
-    }
-
-    if (invalidated) {
-      this.pendingPlanApprovalInvalidated = true;
-    }
-    this.pendingPlanApproval.destroy();
-    this.pendingPlanApproval = null;
-  }
-
-  private hideInputContainer(inputContainerEl: HTMLElement): void {
-    this.inputContainerHideDepth++;
-    inputContainerEl.style.display = 'none';
-  }
-
-  private restoreInputContainer(inputContainerEl: HTMLElement): void {
-    if (this.inputContainerHideDepth <= 0) return;
-    this.inputContainerHideDepth--;
-    if (this.inputContainerHideDepth === 0) {
-      inputContainerEl.style.display = '';
-    }
-  }
-
-  private resetInputContainerVisibility(): void {
-    if (this.inputContainerHideDepth > 0) {
-      this.inputContainerHideDepth = 0;
-      this.deps.getInputContainerEl().style.display = '';
-    }
+    return this.approvalDialogManager.showPlanApproval();
   }
 
   // ============================================
   // Built-in Commands
   // ============================================
 
-  private async executeBuiltInCommand(command: BuiltInCommand, args: string): Promise<void> {
-    const { conversationController } = this.deps;
-    const capabilities = this.getActiveCapabilities();
-
-    if (!isBuiltInCommandSupported(command, capabilities)) {
-      new Notice(`/${command.name} is not supported by this provider.`);
-      return;
-    }
-
-    switch (command.action) {
-      case 'clear':
-        await conversationController.createNew();
-        break;
-      case 'add-dir': {
-        const externalContextSelector = this.deps.getExternalContextSelector();
-        if (!externalContextSelector) {
-          new Notice('External context selector not available.');
-          return;
-        }
-        const result = externalContextSelector.addExternalContext(args);
-        if (result.success) {
-          new Notice(`Added external context: ${result.normalizedPath}`);
-        } else {
-          new Notice(result.error);
-        }
-        break;
-      }
-      case 'resume':
-        this.showResumeDropdown();
-        break;
-      case 'fork': {
-        if (!this.getActiveCapabilities().supportsFork) {
-          new Notice('Fork is not supported by this provider.');
-          return;
-        }
-        if (!this.deps.onForkAll) {
-          new Notice('Fork not available.');
-          return;
-        }
-        await this.deps.onForkAll();
-        break;
-      }
-      default:
-        // Unknown command - notify user
-        new Notice(`Unknown command: ${command.action}`);
-    }
+  private executeBuiltInCommand(command: BuiltInCommand, args: string): Promise<void> {
+    return this.builtInCommandHandler.execute(command, args);
   }
 
   // ============================================
@@ -1519,53 +955,14 @@ export class InputController {
   // ============================================
 
   handleResumeKeydown(e: KeyboardEvent): boolean {
-    if (!this.activeResumeDropdown?.isVisible()) return false;
-    return this.activeResumeDropdown.handleKeydown(e);
+    return this.resumeSessionManager.handleResumeKeydown(e);
   }
 
   isResumeDropdownVisible(): boolean {
-    return this.activeResumeDropdown?.isVisible() ?? false;
+    return this.resumeSessionManager.isResumeDropdownVisible();
   }
 
   destroyResumeDropdown(): void {
-    if (this.activeResumeDropdown) {
-      this.activeResumeDropdown.destroy();
-      this.activeResumeDropdown = null;
-    }
-  }
-
-  private showResumeDropdown(): void {
-    const { plugin, state, conversationController } = this.deps;
-
-    // Clean up any existing dropdown
-    this.destroyResumeDropdown();
-
-    const conversations = plugin.getConversationList();
-    if (conversations.length === 0) {
-      new Notice('No conversations to resume');
-      return;
-    }
-
-    const openConversation = this.deps.openConversation
-      ?? ((id: string) => conversationController.switchTo(id));
-
-    this.activeResumeDropdown = new ResumeSessionDropdown(
-      this.deps.getInputContainerEl(),
-      this.deps.getInputEl(),
-      conversations,
-      state.currentConversationId,
-      {
-        onSelect: (id) => {
-          this.destroyResumeDropdown();
-          openConversation(id).catch((err: unknown) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            new Notice(`Failed to open conversation: ${msg}`);
-          });
-        },
-        onDismiss: () => {
-          this.destroyResumeDropdown();
-        },
-      }
-    );
+    this.resumeSessionManager.destroyResumeDropdown();
   }
 }

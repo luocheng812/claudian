@@ -1,6 +1,7 @@
 import { Setting } from 'obsidian';
 
 import type { ProviderSettingsTabRenderer } from '../../../core/providers/types';
+import type { SystemPromptMode } from '../../../core/types/settings';
 import { renderEnvironmentSettingsSection } from '../../../features/settings/ui/EnvironmentSettingsSection';
 import { McpSettingsManager } from '../../../features/settings/ui/McpSettingsManager';
 import {
@@ -14,11 +15,12 @@ import {
 import { t } from '../../../i18n/i18n';
 import { getCodebuddyWorkspaceServices } from '../app/CodebuddyWorkspaceServices';
 import { getCodebuddyProviderSettings, updateCodebuddyProviderSettings } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 
 export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
   render(container: HTMLElement, context): void {
     const codebuddyWorkspace = getCodebuddyWorkspaceServices();
-    const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
+    const settingsBag = toSettingsBag(context.plugin.settings);
     const codebuddySettings = getCodebuddyProviderSettings(settingsBag);
 
     // --- Setup ---
@@ -76,6 +78,24 @@ export const codebuddySettingsTabRenderer: ProviderSettingsTabRenderer = {
         await context.plugin.saveSettings();
       },
     });
+
+    new Setting(container)
+      .setName(t('settings.systemPromptMode.name'))
+      .setDesc(t('settings.systemPromptMode.desc'))
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption('custom', t('settings.systemPromptMode.custom'))
+          .addOption('append', t('settings.systemPromptMode.append'))
+          .setValue(codebuddySettings.systemPromptMode || 'custom')
+          .onChange(async (value) => {
+            updateCodebuddyProviderSettings(settingsBag, { systemPromptMode: value as SystemPromptMode });
+            await context.plugin.saveSettings();
+            const view = context.plugin.getView();
+            await view?.getTabManager()?.broadcastToAllTabs(
+              async (service) => { await service.ensureReady({ force: true }); },
+            );
+          });
+      });
 
     renderProviderLoadUserSettingsToggle({
       container,

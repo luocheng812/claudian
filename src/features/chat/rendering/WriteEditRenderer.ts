@@ -129,7 +129,7 @@ export function updateWriteEditWithDiff(state: WriteEditState, diffData: ToolDif
   // Render diff content
   const row = state.contentEl.createDiv({ cls: 'claudian-write-edit-diff-row' });
   const diffEl = row.createDiv({ cls: 'claudian-write-edit-diff' });
-  renderDiffContent(diffEl, diffLines);
+  renderDiffContent(diffEl, diffLines, { sideBySide: false });
 }
 
 export function finalizeWriteEditBlock(state: WriteEditState, isError: boolean): void {

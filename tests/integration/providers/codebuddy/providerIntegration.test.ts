@@ -38,7 +38,7 @@ describe('CodeBuddy Provider Integration', () => {
       expect(capabilities).toEqual(CODEBUDDY_PROVIDER_CAPABILITIES);
       expect(capabilities.providerId).toBe('codebuddy');
       expect(capabilities.supportsPersistentRuntime).toBe(true);
-      expect(capabilities.supportsRewind).toBe(false);
+      expect(capabilities.supportsRewind).toBe(true);
       expect(capabilities.supportsTurnSteer).toBe(false);
       expect(capabilities.reasoningControl).toBe('effort');
     });
@@ -107,7 +107,7 @@ describe('CodeBuddy Provider Integration', () => {
       const runtime = new CodebuddyChatRuntime(mockPlugin, { mcpManager: mockMcpManager as any });
       expect(runtime.providerId).toBe('codebuddy');
       expect(runtime.getCapabilities()).toEqual(CODEBUDDY_PROVIDER_CAPABILITIES);
-      expect(runtime.getCapabilities().supportsRewind).toBe(false);
+      expect(runtime.getCapabilities().supportsRewind).toBe(true);
       expect(runtime.getCapabilities().supportsTurnSteer).toBe(false);
     });
   });

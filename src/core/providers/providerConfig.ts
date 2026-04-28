@@ -1,3 +1,4 @@
+import type { SettingsBag } from './settings/SettingsBag';
 import type { ProviderId } from './types';
 
 type ProviderConfigMap = Partial<Record<string, Record<string, unknown>>>;
@@ -7,7 +8,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function getProviderConfig(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   providerId: ProviderId,
 ): Record<string, unknown> {
   const candidate = settings.providerConfigs;
@@ -20,7 +21,7 @@ export function getProviderConfig(
 }
 
 export function setProviderConfig(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   providerId: ProviderId,
   config: Record<string, unknown>,
 ): void {

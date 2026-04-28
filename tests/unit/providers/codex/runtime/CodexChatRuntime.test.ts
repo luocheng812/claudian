@@ -2366,4 +2366,50 @@ describe('CodexChatRuntime', () => {
       expect(chunks).toContainEqual({ type: 'done' });
     });
   });
+
+  describe('tailDrainInterval lifecycle', () => {
+    it('cancel() clears tailDrainInterval', () => {
+      const rt = new CodexChatRuntime(createMockPlugin());
+      const clearSpy = jest.spyOn(global, 'clearInterval').mockImplementation(() => {});
+
+      (rt as any).tailDrainInterval = setInterval(() => {}, 50);
+      rt.cancel();
+
+      expect(clearSpy).toHaveBeenCalled();
+      expect((rt as any).tailDrainInterval).toBeNull();
+
+      clearSpy.mockRestore();
+      rt.cleanup();
+    });
+
+    it('cleanup() clears tailDrainInterval', () => {
+      const rt = new CodexChatRuntime(createMockPlugin());
+      const clearSpy = jest.spyOn(global, 'clearInterval').mockImplementation(() => {});
+
+      (rt as any).tailDrainInterval = setInterval(() => {}, 50);
+      rt.cleanup();
+
+      expect(clearSpy).toHaveBeenCalled();
+      expect((rt as any).tailDrainInterval).toBeNull();
+
+      clearSpy.mockRestore();
+    });
+
+    it('new query() resets any stale tailDrainInterval', async () => {
+      const rt = new CodexChatRuntime(createMockPlugin());
+      const clearSpy = jest.spyOn(global, 'clearInterval').mockImplementation(() => {});
+
+      (rt as any).tailDrainInterval = setInterval(() => {}, 50);
+
+      // Start a new query — the header should clear the stale interval
+      const queryGen = rt.query(createTurn());
+      await queryGen.next();
+
+      expect(clearSpy).toHaveBeenCalled();
+      expect((rt as any).tailDrainInterval).toBeNull();
+
+      clearSpy.mockRestore();
+      await collectChunks(queryGen);
+    });
+  });
 });

@@ -2,6 +2,7 @@ import { getEnabledProviderForModel } from '../../../core/providers/modelRouting
 import type { ProviderId } from '../../../core/providers/types';
 import type { Conversation } from '../../../core/types';
 import type ClaudianPlugin from '../../../main';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import type { TabProviderContext } from './types';
 
 function getStoredConversationProviderId(
@@ -18,7 +19,7 @@ function getStoredConversationProviderId(
   if (tab.lifecycleState === 'blank' && tab.draftModel) {
     return getEnabledProviderForModel(
       tab.draftModel,
-      plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(plugin.settings),
     );
   }
 

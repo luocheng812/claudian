@@ -45,6 +45,17 @@ export interface SlashCommand {
   hooks?: Record<string, unknown>;   // Pass-through to SDK
 }
 
+/** System prompt mode — controls whether Claudian overrides or appends to the SDK default. */
+export type SystemPromptMode = 'custom' | 'append';
+
+/** Saved prompt template for quick insertion. */
+export interface PromptTemplate {
+  id: string;
+  name: string;
+  content: string;
+  createdAt: number;
+}
+
 /** Keyboard navigation settings for vim-style scrolling. */
 export interface KeyboardNavigationSettings {
   scrollUpKey: string;         // Key to scroll up when focused on messages (default: 'w')
@@ -135,6 +146,13 @@ export interface ClaudianSettings {
 
   // Provider command visibility
   hiddenProviderCommands: HiddenProviderCommands;
+
+  // Prompt templates
+  promptTemplates: PromptTemplate[];
+
+  // Web search
+  webSearchApiKey: string;
+  webSearchProvider: 'tavily' | 'serper';
 
   // Allow provider-specific extension fields
   [key: string]: unknown;

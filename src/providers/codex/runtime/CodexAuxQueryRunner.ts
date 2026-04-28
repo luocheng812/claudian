@@ -1,4 +1,5 @@
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import type ClaudianPlugin from '../../../main';
 import { DEFAULT_CODEX_PRIMARY_MODEL } from '../types/models';
 import { CodexAppServerProcess } from './CodexAppServerProcess';
@@ -153,7 +154,7 @@ export class CodexAuxQueryRunner {
 
   private resolveProviderModel(): string {
     const providerSettings = ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      this.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.plugin.settings),
       'codex',
     );
     return (providerSettings.model as string) ?? DEFAULT_CODEX_PRIMARY_MODEL;

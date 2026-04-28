@@ -1,0 +1,23 @@
+/* Transcript density mode overrides */
+
+/* Verbose mode: force expand all collapsible content */
+.claudian-density-verbose .claudian-tool-content,
+.claudian-density-verbose .claudian-thinking-content,
+.claudian-density-verbose .claudian-subagent-content {
+	display: block !important;
+}
+
+.claudian-density-verbose .claudian-tool-call,
+.claudian-density-verbose .claudian-thinking-block,
+.claudian-density-verbose .claudian-subagent-list {
+	/* Visual indicator for expanded state */
+}
+
+/* Summary mode: hide tool calls, thinking blocks, and subagents entirely */
+.claudian-density-summary .claudian-tool-call,
+.claudian-density-summary .claudian-thinking-block,
+.claudian-density-summary .claudian-subagent-list,
+.claudian-density-summary .claudian-write-edit-block,
+.claudian-density-summary .claudian-artifact-card {
+	display: none !important;
+}

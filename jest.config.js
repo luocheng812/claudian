@@ -13,6 +13,8 @@ const baseConfig = {
     '^@anthropic-ai/claude-agent-sdk$': '<rootDir>/tests/__mocks__/claude-agent-sdk.ts',
     '^@tencent-ai/agent-sdk$': '<rootDir>/tests/__mocks__/codebuddy-agent-sdk.ts',
     '^obsidian$': '<rootDir>/tests/__mocks__/obsidian.ts',
+    '^@codemirror/state$': '<rootDir>/tests/__mocks__/codemirror-state.ts',
+    '^@codemirror/view$': '<rootDir>/tests/__mocks__/codemirror-view.ts',
     '^@modelcontextprotocol/sdk/(.*)$': '<rootDir>/node_modules/@modelcontextprotocol/sdk/dist/cjs/$1',
   },
   transformIgnorePatterns: [

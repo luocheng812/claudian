@@ -1,26 +1,21 @@
 import type { Component } from 'obsidian';
 import { Notice } from 'obsidian';
 
-import { getHiddenProviderCommandSet } from '../../../core/providers/commands/hiddenCommands';
 import type { ProviderCommandDropdownConfig } from '../../../core/providers/commands/ProviderCommandCatalog';
 import type { ProviderCommandEntry } from '../../../core/providers/commands/ProviderCommandEntry';
 import { getEnabledProviderForModel, getProviderForModel } from '../../../core/providers/modelRouting';
 import { ProviderRegistry } from '../../../core/providers/ProviderRegistry';
-import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
-import { ProviderWorkspaceRegistry } from '../../../core/providers/ProviderWorkspaceRegistry';
 import type {
-  ProviderCapabilities,
   ProviderChatUIConfig,
   ProviderId,
-  ProviderUIOption,
 } from '../../../core/providers/types';
 import {
   DEFAULT_CHAT_PROVIDER_ID,
 } from '../../../core/providers/types';
 import type { ChatRuntime } from '../../../core/runtime/ChatRuntime';
-import type { AutoTurnResult } from '../../../core/runtime/types';
-import type { ChatMessage, Conversation } from '../../../core/types';
-import { t } from '../../../i18n/i18n';
+import type { Conversation } from '../../../core/types';
+import { ClaudianPluginAPIImpl } from '../../../core/api/ClaudianPluginAPI';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import type ClaudianPlugin from '../../../main';
 import { SlashCommandDropdown } from '../../../shared/components/SlashCommandDropdown';
 import { getEnhancedPath } from '../../../utils/env';
@@ -33,8 +28,6 @@ import { NavigationController } from '../controllers/NavigationController';
 import { SelectionController } from '../controllers/SelectionController';
 import { StreamController } from '../controllers/StreamController';
 import { MessageRenderer } from '../rendering/MessageRenderer';
-import { cleanupThinkingBlock } from '../rendering/ThinkingBlockRenderer';
-import { findRewindContext } from '../rewind';
 import { BangBashService } from '../services/BangBashService';
 import { SubagentManager } from '../services/SubagentManager';
 import { ChatState } from '../state/ChatState';
@@ -45,58 +38,32 @@ import { createInputToolbar } from '../ui/InputToolbar';
 import { InstructionModeManager as InstructionModeManagerClass } from '../ui/InstructionModeManager';
 import { NavigationSidebar } from '../ui/NavigationSidebar';
 import { StatusPanel } from '../ui/StatusPanel';
+import { TaskMonitorPanel } from '../ui/TaskMonitorPanel';
 import { recalculateUsageForModel } from '../utils/usageInfo';
 import { getTabProviderId } from './providerResolution';
+import {
+  type ProviderCatalogInfo,
+  getBlankTabModelOptions,
+  resolveBlankTabModel,
+  getTabCapabilities,
+  getTabChatUIConfig,
+  getTabSettingsSnapshot,
+  getTabHiddenCommands,
+  getProviderMcpManager,
+  syncSlashCommandDropdownForProvider,
+  updateTabProviderSettings,
+  refreshTabProviderUI,
+  applyProviderUIGating,
+  syncTabProviderServices,
+  cleanupTabRuntime,
+  isBangBashEnabled,
+} from './tabProviderSync';
 import type { TabData, TabDOMElements, TabId, TabProviderContext } from './types';
-import { generateTabId, TEXTAREA_MAX_HEIGHT_PERCENT, TEXTAREA_MIN_MAX_HEIGHT } from './types';
-
-type TabProviderSettings = Record<string, unknown> & {
-  model: string;
-  thinkingBudget: string;
-  effortLevel: string;
-  serviceTier: string;
-  permissionMode: string;
-  customContextLimits?: Record<string, number>;
-};
-
-/**
- * Returns model options for a blank tab.
- * Uses provider registration metadata to determine which providers are
- * available and how they should appear in the mixed picker.
- */
-export function getBlankTabModelOptions(
-  settings: Record<string, unknown>,
-): ProviderUIOption[] {
-  return ProviderRegistry.getEnabledProviderIds(settings).flatMap((providerId) => {
-    const uiConfig = ProviderRegistry.getChatUIConfig(providerId);
-    const providerIcon = uiConfig.getProviderIcon?.() ?? undefined;
-    const group = ProviderRegistry.getProviderDisplayName(providerId);
-
-    return uiConfig.getModelOptions(settings)
-      .map(model => ({ ...model, group, providerIcon }));
-  });
-}
-
-/**
- * Resolves the draft model for a new blank tab by projecting provider-specific
- * saved settings. Without this, `plugin.settings.model` reflects only the
- * settings-provider's model, which may belong to a different provider.
- */
-function resolveBlankTabModel(
-  plugin: ClaudianPlugin,
-  providerId?: ProviderId,
-): string {
-  const settings = plugin.settings as unknown as Record<string, unknown>;
-  if (!providerId) {
-    return settings.model as string;
-  }
-
-  const targetProviderId = ProviderRegistry.isEnabled(providerId, settings)
-    ? providerId
-    : ProviderRegistry.resolveSettingsProviderId(settings);
-  const snapshot = ProviderSettingsCoordinator.getProviderSettingsSnapshot(settings, targetProviderId);
-  return snapshot.model as string;
-}
+import { generateTabId } from './types';
+import { setupServiceCallbacks, updatePlanModeUI, generateMessageId } from './tabLifecycle';
+import { type ForkContext, handleForkRequest, handleForkAll, handleEditMessage, handleRegenerate } from './tabHandlers';
+import { autoResizeTextarea, buildTabDOM } from './tabDOM';
+import { wireTabInputEvents } from './tabEvents';
 
 export interface TabCreateOptions {
   plugin: ClaudianPlugin;
@@ -113,215 +80,6 @@ export interface TabCreateOptions {
 }
 
 export { getTabProviderId } from './providerResolution';
-
-function getTabCapabilities(
-  tab: TabProviderContext,
-  plugin: ClaudianPlugin,
-  conversation?: Conversation | null,
-): ProviderCapabilities {
-  const providerId = getTabProviderId(tab, plugin, conversation);
-  if (tab.service?.providerId === providerId) {
-    return tab.service.getCapabilities();
-  }
-
-  return ProviderRegistry.getCapabilities(providerId);
-}
-
-function getTabChatUIConfig(
-  tab: TabProviderContext,
-  plugin: ClaudianPlugin,
-  conversation?: Conversation | null,
-): ProviderChatUIConfig {
-  return ProviderRegistry.getChatUIConfig(getTabProviderId(tab, plugin, conversation));
-}
-
-function getTabSettingsSnapshot(
-  tab: TabProviderContext,
-  plugin: ClaudianPlugin,
-): TabProviderSettings {
-  return ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-    plugin.settings as unknown as Record<string, unknown>,
-    getTabProviderId(tab, plugin),
-  ) as TabProviderSettings;
-}
-
-function getTabHiddenCommands(
-  tab: TabProviderContext,
-  plugin: ClaudianPlugin,
-  conversation?: Conversation | null,
-): Set<string> {
-  return getHiddenProviderCommandSet(
-    plugin.settings,
-    getTabProviderId(tab, plugin, conversation),
-  );
-}
-
-type ProviderCatalogInfo = {
-  config: ProviderCommandDropdownConfig;
-  getEntries: () => Promise<ProviderCommandEntry[]>;
-} | null;
-
-function getRegistryProviderCatalogInfo(providerId: ProviderId): ProviderCatalogInfo {
-  const catalog = ProviderWorkspaceRegistry.getCommandCatalog(providerId);
-  if (!catalog) {
-    return null;
-  }
-
-  return {
-    config: catalog.getDropdownConfig(),
-    getEntries: () => catalog.listDropdownEntries({ includeBuiltIns: false }),
-  };
-}
-
-function getProviderMcpManager(providerId: ProviderId) {
-  return ProviderWorkspaceRegistry.getMcpServerManager(providerId);
-}
-
-function syncSlashCommandDropdownForProvider(
-  tab: TabData,
-  plugin: ClaudianPlugin,
-  getProviderCatalogConfig?: () => ProviderCatalogInfo,
-  conversation?: Conversation | null,
-): void {
-  const dropdown = tab.ui.slashCommandDropdown;
-  if (!dropdown) {
-    return;
-  }
-
-  const catalogInfo = getProviderCatalogConfig?.()
-    ?? getRegistryProviderCatalogInfo(getTabProviderId(tab, plugin, conversation));
-
-  if (catalogInfo) {
-    dropdown.setProviderCatalog?.(catalogInfo.config, catalogInfo.getEntries);
-  } else {
-    dropdown.resetSdkSkillsCache();
-  }
-
-  dropdown.setHiddenCommands(getTabHiddenCommands(tab, plugin, conversation));
-}
-
-async function updateTabProviderSettings(
-  tab: TabProviderContext,
-  plugin: ClaudianPlugin,
-  update: (settings: TabProviderSettings) => void,
-): Promise<TabProviderSettings> {
-  const providerId = getTabProviderId(tab, plugin);
-  const snapshot = getTabSettingsSnapshot(tab, plugin);
-  update(snapshot);
-  ProviderSettingsCoordinator.commitProviderSettingsSnapshot(
-    plugin.settings as unknown as Record<string, unknown>,
-    providerId,
-    snapshot,
-  );
-  await plugin.saveSettings();
-  return snapshot;
-}
-
-function refreshTabProviderUI(tab: TabData, plugin: ClaudianPlugin): void {
-  const capabilities = getTabCapabilities(tab, plugin);
-  tab.ui.modelSelector?.updateDisplay();
-  tab.ui.modelSelector?.renderOptions();
-  tab.ui.thinkingBudgetSelector?.updateDisplay();
-  tab.ui.permissionToggle?.updateDisplay();
-  tab.ui.serviceTierToggle?.updateDisplay();
-  tab.dom.inputWrapper.toggleClass(
-    'claudian-input-plan-mode',
-    plugin.settings.permissionMode === 'plan' && capabilities.supportsPlanMode,
-  );
-}
-
-/**
- * Hides or disables UI elements that the active provider does not support.
- * Called after toolbar initialization and on provider switches.
- */
-function applyProviderUIGating(tab: TabData, plugin: ClaudianPlugin): void {
-  const capabilities = getTabCapabilities(tab, plugin);
-  const mcpManager = capabilities.supportsMcpTools
-    ? getProviderMcpManager(capabilities.providerId)
-    : null;
-
-  if (!capabilities.supportsMcpTools) {
-    tab.ui.mcpServerSelector?.clearEnabled();
-  }
-  tab.ui.mcpServerSelector?.setVisible(capabilities.supportsMcpTools);
-  tab.ui.fileContextManager?.setMcpManager(mcpManager);
-
-  tab.ui.fileContextManager?.setAgentService(
-    ProviderWorkspaceRegistry.getAgentMentionProvider(capabilities.providerId),
-  );
-
-  tab.ui.imageContextManager?.setEnabled(capabilities.supportsImageAttachments);
-  tab.ui.contextUsageMeter?.update(tab.state.usage);
-}
-
-function syncTabProviderServices(
-  tab: TabData,
-  plugin: ClaudianPlugin,
-): void {
-  tab.services.instructionRefineService?.cancel();
-  tab.services.instructionRefineService?.resetConversation();
-  tab.services.titleGenerationService?.cancel();
-  tab.services.instructionRefineService = ProviderRegistry.createInstructionRefineService(plugin, tab.providerId);
-  tab.services.titleGenerationService = ProviderRegistry.createTitleGenerationService(plugin, tab.providerId);
-  tab.services.subagentManager.setTaskResultInterpreter?.(
-    ProviderRegistry.getTaskResultInterpreter(tab.providerId)
-  );
-}
-
-function cleanupTabRuntime(tab: TabData): void {
-  if (tab.service && typeof tab.service.cleanup === 'function') {
-    tab.service.cleanup();
-  }
-  tab.service = null;
-  tab.serviceInitialized = false;
-}
-
-/**
- * Called when provider availability changes. If a blank tab targets a provider
- * that is now disabled, it falls back to the first enabled provider's default
- * blank-tab model. Refreshes model selector options for all blank tabs.
- */
-export function onProviderAvailabilityChanged(tab: TabData, plugin: ClaudianPlugin): void {
-  if (tab.lifecycleState !== 'blank') return;
-
-  const settingsSnapshot = plugin.settings as unknown as Record<string, unknown>;
-  const enabledProviderIds = ProviderRegistry.getEnabledProviderIds(settingsSnapshot);
-  let nextProviderId = tab.providerId;
-
-  if (tab.draftModel) {
-    const draftProvider = getEnabledProviderForModel(tab.draftModel, settingsSnapshot);
-    const draftProviderOwnsModel = ProviderRegistry
-      .getChatUIConfig(draftProvider)
-      .ownsModel(tab.draftModel, settingsSnapshot);
-    if (!enabledProviderIds.includes(draftProvider) || !draftProviderOwnsModel) {
-      const fallbackProviderId = enabledProviderIds[0] ?? DEFAULT_CHAT_PROVIDER_ID;
-      const fallbackModels = ProviderRegistry.getChatUIConfig(fallbackProviderId)
-        .getModelOptions(settingsSnapshot);
-      tab.draftModel = fallbackModels[0]?.value ?? tab.draftModel;
-      nextProviderId = fallbackProviderId;
-    } else {
-      nextProviderId = draftProvider;
-    }
-  }
-
-  tab.providerId = nextProviderId;
-
-  // Clean up stale service if provider changed
-  if (
-    tab.service
-    && tab.service.providerId !== nextProviderId
-  ) {
-    tab.service.cleanup();
-    tab.service = null;
-    tab.serviceInitialized = false;
-  }
-
-  syncTabProviderServices(tab, plugin);
-  tab.ui.slashCommandDropdown?.setHiddenCommands(getTabHiddenCommands(tab, plugin));
-  tab.ui.slashCommandDropdown?.resetSdkSkillsCache();
-  refreshTabProviderUI(tab, plugin);
-  applyProviderUIGating(tab, plugin);
-}
 
 /**
  * Creates a new Tab instance with all required state.
@@ -361,7 +119,7 @@ export function createTab(options: TabCreateOptions): TabData {
   const draftModel = isBound ? null : resolveBlankTabModel(plugin, options.defaultProviderId);
   const initialProviderId = conversation?.providerId
     ?? (draftModel
-      ? getEnabledProviderForModel(draftModel, plugin.settings as unknown as Record<string, unknown>)
+      ? getEnabledProviderForModel(draftModel, toSettingsBag(plugin.settings))
       : DEFAULT_CHAT_PROVIDER_ID);
 
   const tab: TabData = {
@@ -396,6 +154,8 @@ export function createTab(options: TabCreateOptions): TabData {
       mcpServerSelector: null,
       permissionToggle: null,
       serviceTierToggle: null,
+      densityToggle: null,
+      taskMonitorPanel: null,
       slashCommandDropdown: null,
       instructionModeManager: null,
       bangBashModeManager: null,
@@ -408,79 +168,6 @@ export function createTab(options: TabCreateOptions): TabData {
   };
 
   return tab;
-}
-
-/**
- * Auto-resizes a textarea based on its content.
- *
- * Logic:
- * - At minimum wrapper height: let flexbox allocate space (textarea fills available)
- * - When content exceeds flex allocation: set min-height to force wrapper growth
- * - When content shrinks: remove min-height override to let wrapper shrink
- * - Max height is capped at 55% of view height (minimum 150px)
- */
-function autoResizeTextarea(textarea: HTMLTextAreaElement): void {
-  // Clear inline min-height to let flexbox compute natural allocation
-  textarea.style.minHeight = '';
-
-  // Calculate max height: 55% of view height, minimum 150px
-  const viewHeight = textarea.closest('.claudian-container')?.clientHeight ?? window.innerHeight;
-  const maxHeight = Math.max(TEXTAREA_MIN_MAX_HEIGHT, viewHeight * TEXTAREA_MAX_HEIGHT_PERCENT);
-
-  // Get flex-allocated height (what flexbox gives the textarea)
-  const flexAllocatedHeight = textarea.offsetHeight;
-
-  // Get content height (what the content actually needs), capped at max
-  const contentHeight = Math.min(textarea.scrollHeight, maxHeight);
-
-  // Only set min-height if content exceeds flex allocation
-  // This forces the wrapper to grow while letting it shrink when content reduces
-  if (contentHeight > flexAllocatedHeight) {
-    textarea.style.minHeight = `${contentHeight}px`;
-  }
-
-  // Always set max-height to enforce the cap
-  textarea.style.maxHeight = `${maxHeight}px`;
-}
-
-/**
- * Builds the DOM structure for a tab.
- */
-function buildTabDOM(contentEl: HTMLElement): TabDOMElements {
-  const messagesWrapperEl = contentEl.createDiv({ cls: 'claudian-messages-wrapper' });
-  const messagesEl = messagesWrapperEl.createDiv({ cls: 'claudian-messages' });
-  const welcomeEl = messagesEl.createDiv({ cls: 'claudian-welcome' });
-  const statusPanelContainerEl = contentEl.createDiv({ cls: 'claudian-status-panel-container' });
-  const inputContainerEl = contentEl.createDiv({ cls: 'claudian-input-container' });
-  const queueIndicatorEl = inputContainerEl.createDiv({ cls: 'claudian-input-queue-row' });
-  const navRowEl = inputContainerEl.createDiv({ cls: 'claudian-input-nav-row' });
-  const inputWrapper = inputContainerEl.createDiv({ cls: 'claudian-input-wrapper' });
-  const contextRowEl = inputWrapper.createDiv({ cls: 'claudian-context-row' });
-  const inputEl = inputWrapper.createEl('textarea', {
-    cls: 'claudian-input',
-    attr: {
-      placeholder: 'How can I help you today?',
-      rows: '3',
-      dir: 'auto',
-    },
-  });
-
-  return {
-    contentEl,
-    messagesEl,
-    welcomeEl,
-    statusPanelContainerEl,
-    inputContainerEl,
-    queueIndicatorEl,
-    inputWrapper,
-    inputEl,
-    navRowEl,
-    contextRowEl,
-    selectionIndicatorEl: null,
-    browserIndicatorEl: null,
-    canvasIndicatorEl: null,
-    eventCleanups: [],
-  };
 }
 
 /**
@@ -644,7 +331,7 @@ function initializeSlashCommands(
     dom.inputContainerEl,
     dom.inputEl,
     {
-      onSelect: () => {},
+      onSelect: () => { dom.inputEl.focus(); },
       onHide: () => {},
     },
     {
@@ -673,7 +360,7 @@ function initializeInstructionAndTodo(tab: TabData, plugin: ClaudianPlugin): voi
   );
 
   // Bang bash mode (! command execution)
-  if (isBangBashEnabled(plugin.settings as unknown as Record<string, unknown>)) {
+  if (isBangBashEnabled(toSettingsBag(plugin.settings))) {
     const vaultPath = getVaultPath(plugin.app);
     if (vaultPath) {
       const enhancedPath = getEnhancedPath();
@@ -702,12 +389,13 @@ function initializeInstructionAndTodo(tab: TabData, plugin: ClaudianPlugin): voi
 
   tab.ui.statusPanel = new StatusPanel();
   tab.ui.statusPanel.mount(dom.statusPanelContainerEl);
-}
 
-function isBangBashEnabled(settings: Record<string, unknown>): boolean {
-  return ProviderRegistry.getEnabledProviderIds(settings).some((providerId) => (
-    ProviderRegistry.getChatUIConfig(providerId).isBangBashEnabled?.(settings) ?? false
-  ));
+  // Task monitor panel for subagent tracking
+  tab.ui.taskMonitorPanel = new TaskMonitorPanel(
+    dom.statusPanelContainerEl,
+    dom.messagesEl,
+  );
+  tab.ui.taskMonitorPanel.mount();
 }
 
 /**
@@ -726,7 +414,7 @@ function initializeInputToolbar(
   // Blank-tab UI config wrapper that returns mixed model options
   const blankTabUIConfigProxy = (): ProviderChatUIConfig => {
     const draftProvider = tab.draftModel
-      ? getEnabledProviderForModel(tab.draftModel, plugin.settings as unknown as Record<string, unknown>)
+      ? getEnabledProviderForModel(tab.draftModel, toSettingsBag(plugin.settings))
       : DEFAULT_CHAT_PROVIDER_ID;
     const baseConfig = ProviderRegistry.getChatUIConfig(draftProvider);
     return {
@@ -753,7 +441,7 @@ function initializeInputToolbar(
         tab.draftModel = model;
         const newProvider = getEnabledProviderForModel(
           model,
-          plugin.settings as unknown as Record<string, unknown>,
+          toSettingsBag(plugin.settings),
         );
         if (tab.service) {
           cleanupTabRuntime(tab);
@@ -782,7 +470,7 @@ function initializeInputToolbar(
 
       // For bound tabs, reject cross-provider model changes
       const boundProvider = tab.providerId;
-      const modelProvider = getProviderForModel(model, plugin.settings as unknown as Record<string, unknown>);
+      const modelProvider = getProviderForModel(model, toSettingsBag(plugin.settings));
       if (modelProvider !== boundProvider) {
         new Notice('Cannot switch provider on a bound session. Start a new tab instead.');
         tab.ui.modelSelector?.updateDisplay();
@@ -826,12 +514,18 @@ function initializeInputToolbar(
       tab.ui.serviceTierToggle?.updateDisplay();
     },
     onPermissionModeChange: async (mode: string) => {
-      (plugin.settings as unknown as Record<string, unknown>).permissionMode = mode;
+      (toSettingsBag(plugin.settings)).permissionMode = mode;
       await plugin.saveSettings();
       dom.inputWrapper.toggleClass(
         'claudian-input-plan-mode',
         mode === 'plan' && getTabCapabilities(tab, plugin).supportsPlanMode,
       );
+    },
+    onDensityChange: (mode: import('../ui/DensityToggle').DensityMode) => {
+      dom.messagesEl.removeClass('claudian-density-normal', 'claudian-density-verbose', 'claudian-density-summary');
+      if (mode !== 'normal') {
+        dom.messagesEl.addClass(`claudian-density-${mode}`);
+      }
     },
   });
 
@@ -842,6 +536,7 @@ function initializeInputToolbar(
   tab.ui.mcpServerSelector = toolbarComponents.mcpServerSelector;
   tab.ui.permissionToggle = toolbarComponents.permissionToggle;
   tab.ui.serviceTierToggle = toolbarComponents.serviceTierToggle;
+  tab.ui.densityToggle = toolbarComponents.densityToggle;
 
   tab.ui.mcpServerSelector.setMcpManager(getProviderMcpManager(getTabProviderId(tab, plugin)));
 
@@ -925,6 +620,10 @@ export function initializeTabUI(
     },
     onTodosChanged: (todos) => tab.ui.statusPanel?.updateTodos(todos),
     onAutoScrollChanged: () => tab.ui.navigationSidebar?.updateVisibility(),
+    onMessageAdded: (msg) => {
+      const apiImpl = plugin.api as ClaudianPluginAPIImpl;
+      apiImpl.notifyMessageListeners(msg);
+    },
   };
 
   // ResizeObserver to detect overflow changes (e.g., content growth)
@@ -935,172 +634,8 @@ export function initializeTabUI(
   dom.eventCleanups.push(() => resizeObserver.disconnect());
 }
 
-export interface ForkContext {
-  messages: ChatMessage[];
-  providerId?: ProviderId;
-  sourceSessionId: string;
-  sourceProviderState?: Record<string, unknown>;
-  resumeAt: string;
-  sourceTitle?: string;
-  /** 1-based index used for fork title suffix (counts only non-interrupt user messages). */
-  forkAtUserMessage?: number;
-  currentNote?: string;
-}
 
-function deepCloneMessages(messages: ChatMessage[]): ChatMessage[] {
-  const sc = (globalThis as unknown as { structuredClone?: <T>(value: T) => T }).structuredClone;
-  if (typeof sc === 'function') {
-    return sc(messages);
-  }
-  return JSON.parse(JSON.stringify(messages)) as ChatMessage[];
-}
-
-function countUserMessagesForForkTitle(messages: ChatMessage[]): number {
-  // Keep fork numbering stable by excluding non-semantic user messages.
-  return messages.filter(m => m.role === 'user' && !m.isInterrupt && !m.isRebuiltContext).length;
-}
-
-interface ForkSource {
-  providerId?: ProviderId;
-  sourceSessionId: string;
-  sourceProviderState?: Record<string, unknown>;
-  sourceTitle?: string;
-  currentNote?: string;
-}
-
-/**
- * Resolves session ID and conversation metadata needed for forking.
- * Prefers the live service session ID; falls back to persisted conversation metadata.
- * Shows a notice and returns null when no session can be resolved.
- */
-function resolveForkSource(tab: TabData, plugin: ClaudianPlugin): ForkSource | null {
-  const conversation = tab.conversationId
-    ? plugin.getConversationSync(tab.conversationId)
-    : null;
-
-  // Delegate session ID resolution to the runtime when available;
-  // fall back to persisted conversation metadata when no runtime is active.
-  const sourceSessionId = tab.service
-    ? tab.service.resolveSessionIdForFork(conversation ?? null)
-    : ProviderRegistry
-      .getConversationHistoryService(conversation?.providerId ?? tab.providerId)
-      .resolveSessionIdForConversation(conversation);
-
-  if (!sourceSessionId) {
-    new Notice(t('chat.fork.failed', { error: t('chat.fork.errorNoSession') }));
-    return null;
-  }
-
-  return {
-    providerId: getTabProviderId(tab, plugin, conversation),
-    sourceSessionId,
-    sourceProviderState: conversation?.providerState,
-    sourceTitle: conversation?.title,
-    currentNote: conversation?.currentNote,
-  };
-}
-
-async function handleForkRequest(
-  tab: TabData,
-  plugin: ClaudianPlugin,
-  userMessageId: string,
-  forkRequestCallback: (forkContext: ForkContext) => Promise<void>,
-): Promise<void> {
-  const { state } = tab;
-
-  if (!getTabCapabilities(tab, plugin).supportsFork) {
-    new Notice('Fork is not supported by this provider.');
-    return;
-  }
-
-  if (state.isStreaming) {
-    new Notice(t('chat.fork.unavailableStreaming'));
-    return;
-  }
-
-  const msgs = state.messages;
-  const userIdx = msgs.findIndex(m => m.id === userMessageId);
-  if (userIdx === -1) {
-    new Notice(t('chat.fork.failed', { error: t('chat.fork.errorMessageNotFound') }));
-    return;
-  }
-
-  if (!msgs[userIdx].userMessageId) {
-    new Notice(t('chat.fork.unavailableNoUuid'));
-    return;
-  }
-
-  const rewindCtx = findRewindContext(msgs, userIdx);
-  if (!rewindCtx.hasResponse || !rewindCtx.prevAssistantUuid) {
-    new Notice(t('chat.fork.unavailableNoResponse'));
-    return;
-  }
-
-  const source = resolveForkSource(tab, plugin);
-  if (!source) return;
-
-  await forkRequestCallback({
-    messages: deepCloneMessages(msgs.slice(0, userIdx)),
-    providerId: source.providerId,
-    sourceSessionId: source.sourceSessionId,
-    sourceProviderState: source.sourceProviderState,
-    resumeAt: rewindCtx.prevAssistantUuid,
-    sourceTitle: source.sourceTitle,
-    forkAtUserMessage: countUserMessagesForForkTitle(msgs.slice(0, userIdx + 1)),
-    currentNote: source.currentNote,
-  });
-}
-
-async function handleForkAll(
-  tab: TabData,
-  plugin: ClaudianPlugin,
-  forkRequestCallback: (forkContext: ForkContext) => Promise<void>,
-): Promise<void> {
-  const { state } = tab;
-
-  if (!getTabCapabilities(tab, plugin).supportsFork) {
-    new Notice('Fork is not supported by this provider.');
-    return;
-  }
-
-  if (state.isStreaming) {
-    new Notice(t('chat.fork.unavailableStreaming'));
-    return;
-  }
-
-  const msgs = state.messages;
-  if (msgs.length === 0) {
-    new Notice(t('chat.fork.commandNoMessages'));
-    return;
-  }
-
-  let lastAssistantUuid: string | undefined;
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].role === 'assistant' && msgs[i].assistantMessageId) {
-      lastAssistantUuid = msgs[i].assistantMessageId;
-      break;
-    }
-  }
-
-  if (!lastAssistantUuid) {
-    new Notice(t('chat.fork.commandNoAssistantUuid'));
-    return;
-  }
-
-  const source = resolveForkSource(tab, plugin);
-  if (!source) return;
-
-  await forkRequestCallback({
-    messages: deepCloneMessages(msgs),
-    providerId: source.providerId,
-    sourceSessionId: source.sourceSessionId,
-    sourceProviderState: source.sourceProviderState,
-    resumeAt: lastAssistantUuid,
-    sourceTitle: source.sourceTitle,
-    forkAtUserMessage: countUserMessagesForForkTitle(msgs) + 1,
-    currentNote: source.currentNote,
-  });
-}
+export type { ForkContext } from './tabHandlers';
 
 export function initializeTabControllers(
   tab: TabData,
@@ -1150,6 +685,9 @@ export function initializeTabControllers(
       ? (id) => handleForkRequest(tab, plugin, id, forkRequestCallback)
       : undefined,
     () => getTabCapabilities(tab, plugin),
+    // regenerateCallback — wired after inputController init via setRegenerateCallback
+    undefined,
+    (id) => handleEditMessage(tab, plugin, id),
   );
 
   // Selection controller
@@ -1195,6 +733,9 @@ export function initializeTabControllers(
   services.subagentManager.setCallback(
     (subagent) => {
       tab.controllers.streamController?.onAsyncSubagentStateChange(subagent);
+
+      // Notify task monitor panel
+      tab.ui.taskMonitorPanel?.onSubagentStateChange(subagent);
 
       // During active stream, regular end-of-turn save captures latest state.
       if (!tab.state.isStreaming && tab.state.currentConversationId) {
@@ -1313,7 +854,7 @@ export function initializeTabControllers(
         if (tab.lifecycleState === 'blank' && tab.draftModel) {
           const derivedProvider = getEnabledProviderForModel(
             tab.draftModel,
-            plugin.settings as unknown as Record<string, unknown>,
+            toSettingsBag(plugin.settings),
           );
           tab.providerId = derivedProvider;
         }
@@ -1357,342 +898,13 @@ export function initializeTabControllers(
       return false;
     },
   });
+
+  // Wire regenerate callback now that inputController is available
+  tab.renderer?.setRegenerateCallback((id) => handleRegenerate(tab, plugin, id));
+
   tab.controllers.navigationController.initialize();
 }
 
-/**
- * Wires up input event handlers for a tab.
- * Call this after controllers are initialized.
- * Stores cleanup functions in dom.eventCleanups for proper memory management.
- */
-export function wireTabInputEvents(tab: TabData, plugin: ClaudianPlugin): void {
-  const { dom, ui, state, controllers } = tab;
-
-  let wasBangBashActive = ui.bangBashModeManager?.isActive() ?? false;
-  const syncBangBashSuppression = (): void => {
-    const isActive = ui.bangBashModeManager?.isActive() ?? false;
-    if (isActive === wasBangBashActive) return;
-    wasBangBashActive = isActive;
-
-    ui.slashCommandDropdown?.setEnabled(!isActive);
-    if (isActive) {
-      ui.fileContextManager?.hideMentionDropdown();
-    }
-  };
-
-  const keydownHandler = (e: KeyboardEvent) => {
-    if (ui.bangBashModeManager?.isActive()) {
-      ui.bangBashModeManager.handleKeydown(e);
-      syncBangBashSuppression();
-      return;
-    }
-
-    if (getTabCapabilities(tab, plugin).supportsInstructionMode && ui.instructionModeManager?.handleTriggerKey(e)) {
-      return;
-    }
-
-    if (ui.bangBashModeManager?.handleTriggerKey(e)) {
-      syncBangBashSuppression();
-      return;
-    }
-
-    if (getTabCapabilities(tab, plugin).supportsInstructionMode && ui.instructionModeManager?.handleKeydown(e)) {
-      return;
-    }
-
-    if (controllers.inputController?.handleResumeKeydown(e)) {
-      return;
-    }
-
-    if (ui.slashCommandDropdown?.handleKeydown(e)) {
-      return;
-    }
-
-    if (ui.fileContextManager?.handleMentionKeydown(e)) {
-      return;
-    }
-
-    // Check !e.isComposing for IME support (Chinese, Japanese, Korean, etc.)
-    if (e.key === 'Escape' && !e.isComposing && state.isStreaming) {
-      e.preventDefault();
-      controllers.inputController?.cancelStreaming();
-      return;
-    }
-
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      void controllers.inputController?.sendMessage();
-    }
-  };
-  dom.inputEl.addEventListener('keydown', keydownHandler);
-  dom.eventCleanups.push(() => dom.inputEl.removeEventListener('keydown', keydownHandler));
-
-  const inputHandler = () => {
-    if (!ui.bangBashModeManager?.isActive()) {
-      ui.fileContextManager?.handleInputChange();
-    }
-    ui.instructionModeManager?.handleInputChange();
-    ui.bangBashModeManager?.handleInputChange();
-    syncBangBashSuppression();
-    autoResizeTextarea(dom.inputEl);
-  };
-  dom.inputEl.addEventListener('input', inputHandler);
-  dom.eventCleanups.push(() => dom.inputEl.removeEventListener('input', inputHandler));
-
-  // Sidebar focus handler — show selection highlight when focus enters the tab from outside
-  const focusHandler = (e: FocusEvent) => {
-    if (e.relatedTarget && dom.contentEl.contains(e.relatedTarget as Node)) return;
-    controllers.selectionController?.showHighlight();
-  };
-  dom.contentEl.addEventListener('focusin', focusHandler);
-  dom.eventCleanups.push(() => dom.contentEl.removeEventListener('focusin', focusHandler));
-
-  // Scroll listener for auto-scroll control (tracks position always, not just during streaming)
-  const SCROLL_THRESHOLD = 20; // pixels from bottom to consider "at bottom"
-  const RE_ENABLE_DELAY = 150; // ms to wait before re-enabling auto-scroll
-  let reEnableTimeout: ReturnType<typeof setTimeout> | null = null;
-
-  const isAutoScrollAllowed = (): boolean => plugin.settings.enableAutoScroll ?? true;
-
-  const scrollHandler = () => {
-    if (!isAutoScrollAllowed()) {
-      if (reEnableTimeout) {
-        clearTimeout(reEnableTimeout);
-        reEnableTimeout = null;
-      }
-      state.autoScrollEnabled = false;
-      return;
-    }
-
-    const { scrollTop, scrollHeight, clientHeight } = dom.messagesEl;
-    const isAtBottom = scrollHeight - scrollTop - clientHeight <= SCROLL_THRESHOLD;
-
-    if (!isAtBottom) {
-      // Immediately disable when user scrolls up
-      if (reEnableTimeout) {
-        clearTimeout(reEnableTimeout);
-        reEnableTimeout = null;
-      }
-      state.autoScrollEnabled = false;
-    } else if (!state.autoScrollEnabled) {
-      // Debounce re-enabling to avoid bounce during scroll animation
-      if (!reEnableTimeout) {
-        reEnableTimeout = setTimeout(() => {
-          reEnableTimeout = null;
-          // Re-verify position before enabling (content may have changed)
-          const { scrollTop, scrollHeight, clientHeight } = dom.messagesEl;
-          if (scrollHeight - scrollTop - clientHeight <= SCROLL_THRESHOLD) {
-            state.autoScrollEnabled = true;
-          }
-        }, RE_ENABLE_DELAY);
-      }
-    }
-  };
-  dom.messagesEl.addEventListener('scroll', scrollHandler, { passive: true });
-  dom.eventCleanups.push(() => {
-    dom.messagesEl.removeEventListener('scroll', scrollHandler);
-    if (reEnableTimeout) clearTimeout(reEnableTimeout);
-  });
-}
-
-/**
- * Activates a tab (shows it and starts services).
- */
-export function activateTab(tab: TabData): void {
-  tab.dom.contentEl.style.display = 'flex';
-  tab.controllers.selectionController?.start();
-  tab.controllers.browserSelectionController?.start();
-  tab.controllers.canvasSelectionController?.start();
-  // Refresh navigation sidebar visibility (dimensions now available after display)
-  tab.ui.navigationSidebar?.updateVisibility();
-}
-
-/**
- * Deactivates a tab (hides it and stops services).
- */
-export function deactivateTab(tab: TabData): void {
-  tab.dom.contentEl.style.display = 'none';
-  tab.controllers.selectionController?.stop();
-  tab.controllers.browserSelectionController?.stop();
-  tab.controllers.canvasSelectionController?.stop();
-}
-
-/**
- * Cleans up a tab and releases all resources.
- * Made async to ensure proper cleanup ordering.
- */
-export async function destroyTab(tab: TabData): Promise<void> {
-  tab.lifecycleState = 'closing';
-
-  tab.controllers.selectionController?.stop();
-  tab.controllers.selectionController?.clear();
-  tab.controllers.browserSelectionController?.stop();
-  tab.controllers.browserSelectionController?.clear();
-  tab.controllers.canvasSelectionController?.stop();
-  tab.controllers.canvasSelectionController?.clear();
-  tab.controllers.navigationController?.dispose();
-
-  cleanupThinkingBlock(tab.state.currentThinkingState);
-  tab.state.currentThinkingState = null;
-
-  // Dismiss pending inline prompts before DOM teardown
-  tab.controllers.inputController?.dismissPendingApproval();
-
-  tab.controllers.inputController?.destroyResumeDropdown();
-  tab.ui.fileContextManager?.destroy();
-  tab.ui.slashCommandDropdown?.destroy();
-  tab.ui.slashCommandDropdown = null;
-  tab.ui.instructionModeManager?.destroy();
-  tab.ui.instructionModeManager = null;
-  tab.ui.bangBashModeManager?.destroy();
-  tab.ui.bangBashModeManager = null;
-  tab.services.instructionRefineService?.cancel();
-  tab.services.instructionRefineService?.resetConversation();
-  tab.services.instructionRefineService = null;
-  tab.services.titleGenerationService?.cancel();
-  tab.services.titleGenerationService = null;
-  tab.ui.statusPanel?.destroy();
-  tab.ui.statusPanel = null;
-  tab.ui.navigationSidebar?.destroy();
-  tab.ui.navigationSidebar = null;
-
-  tab.services.subagentManager.orphanAllActive();
-  tab.services.subagentManager.clear();
-
-  for (const cleanup of tab.dom.eventCleanups) {
-    cleanup();
-  }
-  tab.dom.eventCleanups.length = 0;
-
-  // Clean up runtime before removing DOM
-  tab.service?.cleanup();
-  tab.service = null;
-  tab.dom.contentEl.remove();
-}
-
-/**
- * Gets the display title for a tab.
- * Uses synchronous access since we only need the title, not messages.
- */
-export function getTabTitle(tab: TabData, plugin: ClaudianPlugin): string {
-  if (tab.conversationId) {
-    const conversation = plugin.getConversationSync(tab.conversationId);
-    if (conversation?.title) {
-      return conversation.title;
-    }
-  }
-  return 'New Chat';
-}
-
-/** Shared between Tab.ts and TabManager.ts to avoid duplication. */
-export function setupServiceCallbacks(tab: TabData, plugin: ClaudianPlugin): void {
-  if (tab.service && tab.controllers.inputController) {
-    tab.service.setApprovalCallback(
-      async (toolName, input, description, options) =>
-        await tab.controllers.inputController?.handleApprovalRequest(toolName, input, description, options)
-        ?? 'cancel'
-    );
-    tab.service.setApprovalDismisser(
-      () => tab.controllers.inputController?.dismissPendingApprovalPrompt()
-    );
-    tab.service.setAskUserQuestionCallback(
-      async (input, signal) =>
-        await tab.controllers.inputController?.handleAskUserQuestion(input, signal)
-        ?? null
-    );
-    tab.service.setExitPlanModeCallback(
-      async (input, signal) => {
-        const decision = await tab.controllers.inputController?.handleExitPlanMode(input, signal) ?? null;
-        // Revert only on approve; feedback and cancel keep plan mode active.
-        if (decision !== null && decision.type !== 'feedback') {
-          // Only restore permission mode if still in plan mode — user may have toggled out via Shift+Tab
-          if (plugin.settings.permissionMode === 'plan') {
-            const restoreMode = tab.state.prePlanPermissionMode ?? 'normal';
-            tab.state.prePlanPermissionMode = null;
-            updatePlanModeUI(tab, plugin, restoreMode);
-          }
-          if (decision.type === 'approve-new-session') {
-            tab.state.pendingNewSessionPlan = decision.planContent;
-            tab.state.cancelRequested = true;
-          }
-        }
-        return decision;
-      }
-    );
-    tab.service.setSubagentHookProvider(
-      () => ({
-        hasRunning: tab.services.subagentManager.hasRunningSubagents(),
-      })
-    );
-    tab.service.setAutoTurnCallback((result: AutoTurnResult) => {
-      renderAutoTriggeredTurn(tab, result);
-    });
-    tab.service.setPermissionModeSyncCallback((sdkMode) => {
-      let mode: string;
-      if (sdkMode === 'bypassPermissions') mode = 'yolo';
-      else if (sdkMode === 'plan') mode = 'plan';
-      else mode = 'normal';
-
-      if (plugin.settings.permissionMode !== mode) {
-        // Save pre-plan mode when entering plan (for Shift+Tab toggle restore)
-        if (mode === 'plan' && tab.state.prePlanPermissionMode === null) {
-          tab.state.prePlanPermissionMode = plugin.settings.permissionMode;
-        }
-        updatePlanModeUI(tab, plugin, mode);
-      }
-    });
-  }
-}
-
-function generateMessageId(): string {
-  return `msg-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-}
-
-/**
- * Renders an auto-triggered turn (e.g., agent response to task-notification)
- * that arrives after the main handler has completed.
- */
-function renderAutoTriggeredTurn(tab: TabData, result: AutoTurnResult): void {
-  if (!tab.dom.contentEl.isConnected) {
-    return;
-  }
-
-  const { chunks, metadata } = result;
-  const hasToolActivity = chunks.some(
-    chunk => chunk.type === 'tool_use' || chunk.type === 'tool_result'
-  );
-  let textContent = '';
-
-  for (const chunk of chunks) {
-    if (chunk.type === 'text') {
-      textContent += chunk.content;
-    }
-  }
-
-  if (!textContent.trim() && !hasToolActivity) return;
-
-  const content = textContent.trim() || '(background task completed)';
-
-  const assistantMsg: ChatMessage = {
-    id: metadata.assistantMessageId ?? generateMessageId(),
-    role: 'assistant',
-    content,
-    timestamp: Date.now(),
-    contentBlocks: [{ type: 'text', content }],
-    ...(metadata.assistantMessageId && { assistantMessageId: metadata.assistantMessageId }),
-  };
-
-  tab.state.addMessage(assistantMsg);
-  tab.renderer?.renderStoredMessage(assistantMsg);
-  tab.renderer?.scrollToBottom();
-}
-
-export function updatePlanModeUI(tab: TabData, plugin: ClaudianPlugin, mode: string): void {
-  (plugin.settings as unknown as Record<string, unknown>).permissionMode = mode;
-  void plugin.saveSettings();
-  tab.ui.permissionToggle?.updateDisplay();
-  tab.dom.inputWrapper.toggleClass(
-    'claudian-input-plan-mode',
-    mode === 'plan' && getTabCapabilities(tab, plugin).supportsPlanMode,
-  );
-}
+export { wireTabInputEvents } from './tabEvents';
+export { getTabCapabilities, getBlankTabModelOptions, onProviderAvailabilityChanged } from './tabProviderSync';
+export { activateTab, deactivateTab, destroyTab, getTabTitle, setupServiceCallbacks, updatePlanModeUI } from './tabLifecycle';

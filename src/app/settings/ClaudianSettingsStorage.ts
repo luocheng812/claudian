@@ -32,6 +32,7 @@ import {
   updateCodexProviderSettings,
 } from '../../providers/codex/settings';
 import { DEFAULT_CLAUDIAN_SETTINGS } from './defaultSettings';
+import { toSettingsBag } from '../../core/providers/settings/SettingsBag';
 
 export {
   CLAUDIAN_SETTINGS_PATH,
@@ -235,15 +236,15 @@ export class ClaudianSettingsStorage {
     } as StoredClaudianSettings;
 
     updateClaudeProviderSettings(
-      merged as unknown as Record<string, unknown>,
+      toSettingsBag(merged),
       getClaudeProviderSettings(legacyProviderSettings),
     );
     updateCodexProviderSettings(
-      merged as unknown as Record<string, unknown>,
+      toSettingsBag(merged),
       getCodexProviderSettings(legacyProviderSettings),
     );
     updateCodebuddyProviderSettings(
-      merged as unknown as Record<string, unknown>,
+      toSettingsBag(merged),
       getCodebuddyProviderSettings(legacyProviderSettings),
     );
 
@@ -270,7 +271,7 @@ export class ClaudianSettingsStorage {
 
   async save(settings: StoredClaudianSettings): Promise<void> {
     const content = JSON.stringify(
-      stripLegacyFields(settings as unknown as Record<string, unknown>),
+      stripLegacyFields(toSettingsBag(settings)),
       null,
       2,
     );
@@ -299,7 +300,7 @@ export class ClaudianSettingsStorage {
 
     const current = await this.load();
     updateClaudeProviderSettings(
-      current as unknown as Record<string, unknown>,
+      toSettingsBag(current),
       { lastModel: model },
     );
     await this.save(current);
@@ -308,7 +309,7 @@ export class ClaudianSettingsStorage {
   async setLastEnvHash(hash: string): Promise<void> {
     const current = await this.load();
     updateClaudeProviderSettings(
-      current as unknown as Record<string, unknown>,
+      toSettingsBag(current),
       { environmentHash: hash },
     );
     await this.save(current);

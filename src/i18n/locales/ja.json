@@ -93,7 +93,13 @@
     },
     "systemPrompt": {
       "name": "カスタムシステムプロンプト",
-      "desc": "デフォルトのシステムプロンプトに追加される追加指示"
+      "desc": "Custom instructions for the system prompt. Behavior depends on the System prompt mode setting (see provider settings)."
+    },
+    "systemPromptMode": {
+      "name": "System prompt mode",
+      "desc": "Custom: Use Claudian's built-in prompt (includes Obsidian vault rules, username, media folder). Append: Use SDK default prompt with your custom instructions appended. Allows AGENTS.md/CLAUDE.md as primary source, but loses Obsidian-specific context.",
+      "custom": "Custom (Claudian)",
+      "append": "Append (SDK default)"
     },
     "autoTitle": {
       "name": "会話タイトルを自動生成",

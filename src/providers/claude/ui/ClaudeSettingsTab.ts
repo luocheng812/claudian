@@ -2,6 +2,7 @@ import { Setting } from 'obsidian';
 
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
 import type { ProviderSettingsTabRenderer } from '../../../core/providers/types';
+import type { SystemPromptMode } from '../../../core/types/settings';
 import { renderEnvironmentSettingsSection } from '../../../features/settings/ui/EnvironmentSettingsSection';
 import { McpSettingsManager } from '../../../features/settings/ui/McpSettingsManager';
 import {
@@ -11,18 +12,20 @@ import {
 	renderProviderSafeModeSetting,
 } from '../../../features/settings/ui/ProviderSettingsHelpers';
 import { t } from '../../../i18n/i18n';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { getClaudeWorkspaceServices } from '../app/ClaudeWorkspaceServices';
 import { resolveClaudeModelSelection } from '../modelOptions';
 import { getClaudeProviderSettings, updateClaudeProviderSettings } from '../settings';
 import { AgentSettings } from './AgentSettings';
 import { claudeChatUIConfig } from './ClaudeChatUIConfig';
 import { PluginSettingsManager } from './PluginSettingsManager';
+import { PermissionRuleSettings } from './PermissionRuleSettings';
 import { SlashCommandSettings } from './SlashCommandSettings';
 
 export const claudeSettingsTabRenderer: ProviderSettingsTabRenderer = {
   render(container, context) {
     const claudeWorkspace = getClaudeWorkspaceServices();
-    const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
+    const settingsBag = toSettingsBag(context.plugin.settings);
     const claudeSettings = getClaudeProviderSettings(settingsBag);
 
     const reconcileActiveClaudeModelSelection = (): void => {
@@ -92,6 +95,24 @@ export const claudeSettingsTabRenderer: ProviderSettingsTabRenderer = {
       },
     });
 
+    new Setting(container)
+      .setName(t('settings.systemPromptMode.name'))
+      .setDesc(t('settings.systemPromptMode.desc'))
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption('custom', t('settings.systemPromptMode.custom'))
+          .addOption('append', t('settings.systemPromptMode.append'))
+          .setValue(claudeSettings.systemPromptMode || 'custom')
+          .onChange(async (value) => {
+            updateClaudeProviderSettings(settingsBag, { systemPromptMode: value as SystemPromptMode });
+            await context.plugin.saveSettings();
+            const view = context.plugin.getView();
+            await view?.getTabManager()?.broadcastToAllTabs(
+              async (service) => { await service.ensureReady({ force: true }); },
+            );
+          });
+      });
+
     renderProviderLoadUserSettingsToggle({
       container,
       name: t('settings.loadUserSettings.name'),
@@ -102,6 +123,13 @@ export const claudeSettingsTabRenderer: ProviderSettingsTabRenderer = {
         await context.plugin.saveSettings();
       },
     });
+
+    // --- Permission Rules ---
+
+    new Setting(container).setName('Permission Rules').setHeading();
+
+    const permRulesContainer = container.createDiv({ cls: 'claudian-perm-rules-container' });
+    new PermissionRuleSettings(permRulesContainer, context.plugin);
 
     // --- Models ---
 

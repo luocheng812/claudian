@@ -9,6 +9,7 @@ import {
 	renderProviderSafeModeSetting,
 } from '../../../features/settings/ui/ProviderSettingsHelpers';
 import { t } from '../../../i18n/i18n';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { getHostnameKey } from '../../../utils/env';
 import { expandHomePath } from '../../../utils/path';
 import { getCodexWorkspaceServices } from '../app/CodexWorkspaceServices';
@@ -22,7 +23,7 @@ import { CodexSubagentSettings } from './CodexSubagentSettings';
 export const codexSettingsTabRenderer: ProviderSettingsTabRenderer = {
   render(container, context) {
     const codexWorkspace = getCodexWorkspaceServices();
-    const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
+    const settingsBag = toSettingsBag(context.plugin.settings);
     const codexSettings = getCodexProviderSettings(settingsBag);
     const hostnameKey = getHostnameKey();
     const isWindowsHost = process.platform === 'win32';

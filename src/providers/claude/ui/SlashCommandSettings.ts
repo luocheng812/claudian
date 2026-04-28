@@ -377,6 +377,17 @@ export class SlashCommandSettings {
       hintEl.setText(cmd.argumentHint);
     }
 
+    // Advanced field indicators
+    if (cmd.model) {
+      headerRow.createSpan({ text: cmd.model, cls: 'claudian-slash-item-badge claudian-slash-badge-model' });
+    }
+    if (cmd.context === 'fork') {
+      headerRow.createSpan({ text: 'fork', cls: 'claudian-slash-item-badge claudian-slash-badge-fork' });
+    }
+    if (cmd.allowedTools && cmd.allowedTools.length > 0) {
+      headerRow.createSpan({ text: `${cmd.allowedTools.length} tools`, cls: 'claudian-slash-item-badge claudian-slash-badge-tools' });
+    }
+
     if (cmd.description) {
       const descEl = infoEl.createDiv({ cls: 'claudian-sp-item-desc' });
       descEl.setText(cmd.description);

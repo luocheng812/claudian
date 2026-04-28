@@ -37,9 +37,11 @@ import { getEnhancedPath, parseEnvironmentVariables } from '../../../utils/env';
 import { getVaultPath } from '../../../utils/path';
 import { buildContextFromHistory, isSessionExpiredError } from '../../../utils/session';
 import { CODEBUDDY_PROVIDER_CAPABILITIES } from '../capabilities';
+import { SessionManager } from '../../../core/session/SessionManager';
 import { encodeCodebuddyTurn } from '../prompt/CodebuddyTurnEncoder';
 import { buildCodebuddyPermissionUpdates } from '../security/CodebuddyPermissionUpdates';
 import { getCodebuddyProviderSettings } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { type CodebuddyProviderState, getCodebuddyState } from '../types';
 import { applyCodebuddyDynamicUpdates } from './CodebuddyDynamicUpdates';
 import { MessageChannel } from './CodebuddyMessageChannel';
@@ -57,6 +59,9 @@ import {
   type ResponseHandler,
   type TransformEvent,
 } from './types';
+
+// Re-export shared SessionManager for backward compatibility
+export { SessionManager } from '../../../core/session/SessionManager';
 
 const DEBUG = !!process.env.DEBUG_CODEBUDDY;
 
@@ -279,7 +284,7 @@ export class CodebuddyChatRuntime implements ChatRuntime {
       return {
         updates: {
           sessionId: resolvedSessionId,
-          providerState: rest as unknown as Record<string, unknown>,
+          providerState: rest as Record<string, unknown>,
         },
       };
     }
@@ -287,7 +292,7 @@ export class CodebuddyChatRuntime implements ChatRuntime {
     return {
       updates: {
         sessionId: resolvedSessionId,
-        providerState: newProviderState as unknown as Record<string, unknown>,
+        providerState: newProviderState as Record<string, unknown>,
       },
     };
   }
@@ -483,7 +488,7 @@ export class CodebuddyChatRuntime implements ChatRuntime {
 
   private getScopedSettings(): ClaudianSettings {
     return ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      this.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.plugin.settings),
       this.providerId,
     ) as unknown as ClaudianSettings;
   }
@@ -546,7 +551,7 @@ export class CodebuddyChatRuntime implements ChatRuntime {
         getPermissionMode: () => this.getScopedSettings().permissionMode,
         resolveCodebuddySdkPermissionMode: (mode) =>
           QueryOptionsBuilder.resolveCodebuddySdkPermissionMode(mode, getCodebuddyProviderSettings(
-            this.plugin.settings as unknown as Record<string, unknown>,
+            toSettingsBag(this.plugin.settings),
           ).safeMode),
         mcpManager: this.mcpManager,
         buildPersistentQueryConfig: (vp, cp, ecp) =>
@@ -604,7 +609,7 @@ export class CodebuddyChatRuntime implements ChatRuntime {
         const permissionMode = this.getScopedSettings().permissionMode;
         const sdkMode = QueryOptionsBuilder.resolveCodebuddySdkPermissionMode(
           permissionMode,
-          getCodebuddyProviderSettings(this.plugin.settings as unknown as Record<string, unknown>).safeMode,
+          getCodebuddyProviderSettings(toSettingsBag(this.plugin.settings)).safeMode,
         );
 
         if (this.currentConfig) {
@@ -682,7 +687,7 @@ export class CodebuddyChatRuntime implements ChatRuntime {
   }
 
   consumeSessionInvalidation(): boolean {
-    return this.sessionManager.consumeSessionInvalidation();
+    return this.sessionManager.consumeInvalidation();
   }
 
   private setSessionId(sessionId: string | null, externalContextPaths?: string[]): void {
@@ -734,19 +739,19 @@ export class CodebuddyChatRuntime implements ChatRuntime {
     const hasPersistent = !!(this.persistentQuery && this.messageChannel && !this.shuttingDown);
     debugLog(`query: sessionId=${sessionId}, hasPersistent=${hasPersistent}, historyLen=${conversationHistory?.length ?? 0}`);
 
-    if (this.sessionManager.wasSessionInterrupted()) {
+    if (this.sessionManager.wasInterrupted()) {
       this.sessionManager.clearInterrupted();
     }
 
     // Session recovery: if the session needs a history rebuild or was lost,
     // inject history context into the prompt
-    const needsRebuild = this.sessionManager.needsHistoryRebuildFlag();
+    const needsRebuild = this.sessionManager.needsHistoryRebuild();
     const noSessionButHasHistory = !this.sessionManager.getSessionId() &&
       conversationHistory && conversationHistory.length > 0;
 
     if (needsRebuild || noSessionButHasHistory) {
       debugLog(`Using cold-start: needsRebuild=${needsRebuild}, noSession=${noSessionButHasHistory}`);
-      this.sessionManager.clearNeedsHistoryRebuild();
+      this.sessionManager.clearHistoryRebuild();
       const enrichedTurn = this.enrichTurnWithHistory(turn, conversationHistory);
       yield* this.queryViaColdStart(enrichedTurn, conversationHistory, queryOptions);
       return;
@@ -1670,102 +1675,3 @@ export class CodebuddyChatRuntime implements ChatRuntime {
 }
 
 // Simple session manager
-class SessionManager {
-  private sessionId: string | null = null;
-  private sessionModel: string | null = null;
-  private pendingSessionModel: string | null = null;
-  private wasInterrupted = false;
-  private needsHistoryRebuild = false;
-  private sessionInvalidated = false;
-
-  getSessionId(): string | null {
-    return this.sessionId;
-  }
-
-  setSessionId(sessionId: string | null, model: string | null): boolean {
-    const changed = this.sessionId !== sessionId;
-    this.sessionId = sessionId;
-    if (model) {
-      this.sessionModel = model;
-    }
-    // Clear rebuild flag when switching sessions to prevent carrying over
-    if (changed && sessionId !== null) {
-      this.needsHistoryRebuild = false;
-    }
-    // Clear invalidation flag when explicitly setting session
-    if (sessionId !== null) {
-      this.sessionInvalidated = false;
-    }
-    return changed;
-  }
-
-  reset(): void {
-    this.sessionId = null;
-    this.sessionModel = null;
-    this.pendingSessionModel = null;
-    this.wasInterrupted = false;
-    this.needsHistoryRebuild = false;
-    this.sessionInvalidated = false;
-  }
-
-  consumeSessionInvalidation(): boolean {
-    const invalidated = this.sessionInvalidated;
-    this.sessionInvalidated = false;
-    return invalidated;
-  }
-
-  invalidateSession(): void {
-    this.sessionId = null;
-    this.sessionModel = null;
-    this.sessionInvalidated = true;
-  }
-
-  markNeedsHistoryRebuild(): void {
-    this.needsHistoryRebuild = true;
-  }
-
-  markInterrupted(): void {
-    this.wasInterrupted = true;
-  }
-
-  clearInterrupted(): void {
-    this.wasInterrupted = false;
-  }
-
-  wasSessionInterrupted(): boolean {
-    return this.wasInterrupted;
-  }
-
-  needsHistoryRebuildFlag(): boolean {
-    return this.needsHistoryRebuild;
-  }
-
-  clearNeedsHistoryRebuild(): void {
-    this.needsHistoryRebuild = false;
-  }
-
-  captureSession(newSessionId: string, model?: string | null): void {
-    if (this.sessionId && this.sessionId !== newSessionId) {
-      this.needsHistoryRebuild = true;
-    }
-    this.sessionId = newSessionId;
-    if (model) {
-      this.sessionModel = model;
-    } else if (this.pendingSessionModel) {
-      this.sessionModel = this.pendingSessionModel;
-    }
-    this.pendingSessionModel = null;
-  }
-
-  setPendingModel(model: string | null): void {
-    this.pendingSessionModel = model;
-  }
-
-  clearPendingModel(): void {
-    this.pendingSessionModel = null;
-  }
-
-  getPendingModel(): string | null {
-    return this.pendingSessionModel;
-  }
-}

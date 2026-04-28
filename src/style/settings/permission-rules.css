@@ -1,0 +1,114 @@
+/* Permission rule settings */
+
+.claudian-perm-rules-container {
+	margin-top: 8px;
+}
+
+.claudian-perm-rules-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 8px;
+}
+
+.claudian-perm-rules-info {
+	font-size: 0.85em;
+	opacity: 0.6;
+	margin-bottom: 8px;
+}
+
+.claudian-perm-rules-group {
+	margin-bottom: 12px;
+}
+
+.claudian-perm-rules-group summary {
+	font-weight: 600;
+	font-size: 0.9em;
+	cursor: pointer;
+	padding: 4px 0;
+	list-style: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.claudian-perm-rules-group summary::before {
+	content: '▸';
+	font-size: 0.8em;
+	transition: transform 0.15s;
+}
+
+.claudian-perm-rules-group[open] summary::before {
+	transform: rotate(90deg);
+}
+
+.claudian-perm-rules-group summary .count {
+	opacity: 0.5;
+	font-weight: 400;
+	font-size: 0.85em;
+}
+
+.claudian-perm-rule-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 4px 8px;
+	border-radius: 4px;
+	margin: 2px 0;
+	font-size: 0.9em;
+}
+
+.claudian-perm-rule-item:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.claudian-perm-rule-info {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 1;
+	min-width: 0;
+}
+
+.claudian-perm-rule-tool {
+	font-weight: 600;
+	font-family: var(--font-monospace);
+	font-size: 0.85em;
+}
+
+.claudian-perm-rule-pattern {
+	opacity: 0.7;
+	font-family: var(--font-monospace);
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.claudian-perm-rule-actions {
+	display: flex;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+.claudian-perm-rule-actions button {
+	padding: 2px 6px;
+	font-size: 0.8em;
+	background: none;
+	border: none;
+	cursor: pointer;
+	opacity: 0.5;
+	border-radius: 3px;
+}
+
+.claudian-perm-rule-actions button:hover {
+	opacity: 1;
+	background-color: var(--background-modifier-hover);
+}
+
+.claudian-perm-rules-empty {
+	opacity: 0.5;
+	font-size: 0.85em;
+	padding: 4px 8px;
+	font-style: italic;
+}

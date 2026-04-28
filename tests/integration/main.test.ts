@@ -406,10 +406,9 @@ describe('ClaudianPlugin', () => {
       let viewOpened = false;
       jest.spyOn(plugin, 'activateView').mockImplementation(async () => {
         viewOpened = true;
+        mockApp.workspace.getLeavesOfType = jest.fn().mockReturnValue([{ view: mockView }]);
       });
-      jest.spyOn(plugin, 'getView').mockImplementation(() => (
-        viewOpened ? mockView as any : null
-      ));
+      mockApp.workspace.getLeavesOfType = jest.fn().mockReturnValue([]);
 
       const command = getRegisteredCommand('new-tab');
 
@@ -442,10 +441,9 @@ describe('ClaudianPlugin', () => {
       let viewOpened = false;
       jest.spyOn(plugin, 'activateView').mockImplementation(async () => {
         viewOpened = true;
+        mockApp.workspace.getLeavesOfType = jest.fn().mockReturnValue([{ view: mockView }]);
       });
-      jest.spyOn(plugin, 'getView').mockImplementation(() => (
-        viewOpened ? mockView as any : null
-      ));
+      mockApp.workspace.getLeavesOfType = jest.fn().mockReturnValue([]);
 
       const command = getRegisteredCommand('new-tab');
 
@@ -467,7 +465,7 @@ describe('ClaudianPlugin', () => {
         }),
       };
 
-      jest.spyOn(plugin, 'getView').mockReturnValue(mockView as any);
+      mockApp.workspace.getLeavesOfType = jest.fn().mockReturnValue([{ view: mockView }]);
 
       const command = getRegisteredCommand('new-tab');
 
@@ -488,7 +486,7 @@ describe('ClaudianPlugin', () => {
 
       await plugin.onload();
 
-      jest.spyOn(plugin, 'getView').mockReturnValue(null);
+      mockApp.workspace.getLeavesOfType = jest.fn().mockReturnValue([]);
 
       const command = getRegisteredCommand('new-tab');
 

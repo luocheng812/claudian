@@ -83,6 +83,11 @@ jest.mock('obsidian', () => {
 
   return {
     Setting: MockSetting,
+    Modal: class MockModal {
+      open() {}
+      close() {}
+    },
+    setIcon: jest.fn(),
   };
 });
 
@@ -92,6 +97,10 @@ jest.mock('@/features/settings/ui/EnvironmentSettingsSection', () => ({
 
 jest.mock('@/features/settings/ui/McpSettingsManager', () => ({
   McpSettingsManager: jest.fn(),
+}));
+
+jest.mock('@/providers/claude/ui/PermissionRuleSettings', () => ({
+  PermissionRuleSettings: jest.fn(),
 }));
 
 jest.mock('@/providers/claude/app/ClaudeWorkspaceServices', () => ({
@@ -104,6 +113,11 @@ jest.mock('@/providers/claude/app/ClaudeWorkspaceServices', () => ({
     agentStorage: {},
     mcpStorage: {},
     pluginManager: {},
+  })),
+  maybeGetClaudeWorkspaceServices: jest.fn(() => ({
+    claudeStorage: {
+      getPermissions: jest.fn().mockResolvedValue([]),
+    },
   })),
 }));
 

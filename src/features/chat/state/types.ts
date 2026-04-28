@@ -14,6 +14,7 @@ import type { CanvasSelectionContext } from '../../../utils/canvas';
 import type { EditorSelectionContext } from '../../../utils/editor';
 import type { ThinkingBlockState } from '../rendering/ThinkingBlockRenderer';
 import type { WriteEditState } from '../rendering/WriteEditRenderer';
+import type { StreamingDomState } from './StreamingDomState';
 
 /** Queued message waiting to be sent after current streaming completes. */
 export interface QueuedMessage {
@@ -64,21 +65,11 @@ export interface ChatStateData {
   // Queued message
   queuedMessage: QueuedMessage | null;
 
-  // Active streaming DOM state
-  currentContentEl: HTMLElement | null;
-  currentTextEl: HTMLElement | null;
-  currentTextContent: string;
-  currentThinkingState: ThinkingBlockState | null;
-  thinkingEl: HTMLElement | null;
-  queueIndicatorEl: HTMLElement | null;
-  /** Debounce timeout for showing thinking indicator after inactivity. */
-  thinkingIndicatorTimeout: ReturnType<typeof setTimeout> | null;
+  // Active streaming DOM state (separated from pure state for clarity)
+  streamingDom: StreamingDomState;
 
-  // Tool tracking maps
-  toolCallElements: Map<string, HTMLElement>;
-  writeEditStates: Map<string, WriteEditState>;
-  /** Pending tool calls buffered until input is complete (for non-streaming-style render). */
-  pendingTools: Map<string, PendingToolCall>;
+  // Pure streaming text state
+  currentTextContent: string;
 
   // Context window usage
   usage: UsageInfo | null;
@@ -96,7 +87,6 @@ export interface ChatStateData {
 
   // Response timer state
   responseStartTime: number | null;
-  flavorTimerInterval: ReturnType<typeof setInterval> | null;
 
   // Pending plan content for approve-new-session (auto-sends in new session after stream ends)
   pendingNewSessionPlan: string | null;
@@ -106,11 +96,17 @@ export interface ChatStateData {
 
   // Saved permission mode before entering plan mode (for Shift+Tab toggle restore)
   prePlanPermissionMode: string | null;
+
+  // Input history navigation
+  inputHistory: string[];
+  inputHistoryIndex: number;
+  inputHistoryDraft: string;
 }
 
 /** Callbacks for ChatState changes. */
 export interface ChatStateCallbacks {
   onMessagesChanged?: () => void;
+  onMessageAdded?: (msg: ChatMessage) => void;
   onStreamingStateChanged?: (isStreaming: boolean) => void;
   onConversationChanged?: (id: string | null) => void;
   onUsageChanged?: (usage: UsageInfo | null) => void;

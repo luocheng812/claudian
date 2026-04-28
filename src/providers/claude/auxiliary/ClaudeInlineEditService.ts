@@ -15,6 +15,7 @@ import {
   READ_ONLY_TOOLS,
 } from '../../../core/tools/toolNames';
 import type ClaudianPlugin from '../../../main';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { appendContextFiles } from '../../../utils/context';
 import { runColdStartQuery } from '../runtime/claudeColdStartQuery';
 
@@ -58,7 +59,7 @@ export class InlineEditService {
 
   private getScopedSettings(): Record<string, unknown> {
     return ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      this.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.plugin.settings),
       'claude',
     );
   }

@@ -106,6 +106,9 @@ describe('types.ts', () => {
         savedProviderEffort: {},
         savedProviderServiceTier: {},
         savedProviderThinkingBudget: {},
+        promptTemplates: [],
+        webSearchApiKey: '',
+        webSearchProvider: 'tavily',
       };
 
       expect(settings.permissionMode).toBe('yolo');
@@ -156,6 +159,9 @@ describe('types.ts', () => {
         savedProviderEffort: {},
         savedProviderServiceTier: {},
         savedProviderThinkingBudget: {},
+        promptTemplates: [],
+        webSearchApiKey: '',
+        webSearchProvider: 'tavily',
       };
 
       expect(settings.model).toBe('anthropic/custom-model-v1');
@@ -207,6 +213,9 @@ describe('types.ts', () => {
         savedProviderEffort: {},
         savedProviderServiceTier: {},
         savedProviderThinkingBudget: {},
+        promptTemplates: [],
+        webSearchApiKey: '',
+        webSearchProvider: 'tavily',
       };
 
       expect(settings.lastClaudeModel).toBe('opus');

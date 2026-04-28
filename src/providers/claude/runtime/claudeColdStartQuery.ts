@@ -7,6 +7,7 @@ import { getEnhancedPath, getMissingNodeError, parseEnvironmentVariables } from 
 import { getVaultPath } from '../../../utils/path';
 import { extractAssistantText } from '../auxiliary/extractAssistantText';
 import { getClaudeProviderSettings } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import {
   resolveAdaptiveEffortLevel,
   resolveThinkingTokens,
@@ -15,7 +16,7 @@ import { createCustomSpawnFunction } from './customSpawn';
 
 export interface ColdStartQueryConfig {
   plugin: ClaudianPlugin;
-  systemPrompt: string;
+  systemPrompt: string | { type: 'preset'; preset: 'claude_code'; append?: string };
   /** Tools available to the model. Omit for SDK default (all tools). */
   tools?: string[];
   hooks?: Options['hooks'];
@@ -68,7 +69,7 @@ export async function runColdStartQuery(
 
   const settings = config.providerSettings
     ?? ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      config.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(config.plugin.settings),
       'claude',
     );
   const claudeSettings = getClaudeProviderSettings(settings);

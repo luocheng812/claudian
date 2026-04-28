@@ -621,6 +621,7 @@ export function renderStoredAsyncSubagent(
   const wrapperEl = parentEl.createDiv({ cls: 'claudian-subagent-list' });
   const displayStatus = getAsyncDisplayStatus(subagent.asyncStatus);
   setAsyncWrapperStatus(wrapperEl, displayStatus);
+  wrapperEl.dataset.subagentId = subagent.id;
 
   if (displayStatus === 'completed') {
     wrapperEl.addClass('done');

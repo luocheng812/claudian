@@ -93,7 +93,13 @@
     },
     "systemPrompt": {
       "name": "Custom system prompt",
-      "desc": "Additional instructions appended to the default system prompt"
+      "desc": "Custom instructions for the system prompt. Behavior depends on the System prompt mode setting (see provider settings)."
+    },
+    "systemPromptMode": {
+      "name": "System prompt mode",
+      "desc": "Custom: Use Claudian's built-in prompt (includes Obsidian vault rules, username, media folder). Append: Use SDK default prompt with your custom instructions appended. Allows AGENTS.md/CLAUDE.md as primary source, but loses Obsidian-specific context.",
+      "custom": "Custom (Claudian)",
+      "append": "Append (SDK default)"
     },
     "autoTitle": {
       "name": "Auto-generate conversation titles",

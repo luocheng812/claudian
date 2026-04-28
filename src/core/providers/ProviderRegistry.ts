@@ -1,5 +1,7 @@
 import type ClaudianPlugin from '../../main';
 import type { ChatRuntime } from '../runtime/ChatRuntime';
+import type { IProviderRegistry } from './IProviderRegistry';
+import type { SettingsBag } from './settings/SettingsBag';
 import {
   type CreateChatRuntimeOptions,
   DEFAULT_CHAT_PROVIDER_ID,
@@ -25,12 +27,28 @@ import {
  */
 export class ProviderRegistry {
   private static registrations: Partial<Record<ProviderId, ProviderRegistration>> = {};
+  private static _testInstance: IProviderRegistry | null = null;
 
   static register(
     providerId: ProviderId,
     registration: ProviderRegistration,
   ): void {
     this.registrations[providerId] = registration;
+  }
+
+  /** For tests: inject a mock registry instance. */
+  static setTestInstance(instance: IProviderRegistry | null): void {
+    this._testInstance = instance;
+  }
+
+  /** For tests: clear any injected mock. */
+  static resetTestInstance(): void {
+    this._testInstance = null;
+  }
+
+  /** Returns the injected test instance, or the static implementation. */
+  static getInstance(): IProviderRegistry {
+    return this._testInstance ?? ProviderRegistry;
   }
 
   private static getProviderRegistration(providerId: ProviderId): ProviderRegistration {
@@ -96,7 +114,7 @@ export class ProviderRegistry {
     return Object.keys(this.registrations) as ProviderId[];
   }
 
-  static getEnabledProviderIds(settings: Record<string, unknown>): ProviderId[] {
+  static getEnabledProviderIds(settings: SettingsBag): ProviderId[] {
     return this.getRegisteredProviderIds()
       .filter(providerId => this.getProviderRegistration(providerId).isEnabled(settings))
       .sort((a, b) => (
@@ -108,11 +126,11 @@ export class ProviderRegistry {
     return this.getProviderRegistration(providerId).displayName;
   }
 
-  static isEnabled(providerId: ProviderId, settings: Record<string, unknown>): boolean {
+  static isEnabled(providerId: ProviderId, settings: SettingsBag): boolean {
     return this.getProviderRegistration(providerId).isEnabled(settings);
   }
 
-  static resolveSettingsProviderId(settings: Record<string, unknown>): ProviderId {
+  static resolveSettingsProviderId(settings: SettingsBag): ProviderId {
     const current = settings.settingsProvider;
     if (typeof current === 'string') {
       const currentProvider = current as ProviderId;
@@ -133,7 +151,7 @@ export class ProviderRegistry {
 
   static resolveProviderForModel(
     model: string,
-    settings: Record<string, unknown> = {},
+    settings: SettingsBag = {},
     options: {
       onlyEnabledProviders?: boolean;
       fallbackProviderId?: ProviderId;

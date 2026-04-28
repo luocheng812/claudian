@@ -1,12 +1,14 @@
 import { getProviderConfig, setProviderConfig } from '../../core/providers/providerConfig';
 import { getProviderEnvironmentVariables } from '../../core/providers/providerEnvironment';
 import { normalizeHostnameCliPaths } from '../../core/providers/providerSettingsHelpers';
-import type { HostnameCliPaths } from '../../core/types/settings';
+import type { SettingsBag } from '../../core/providers/settings/SettingsBag';
+import type { HostnameCliPaths, SystemPromptMode } from '../../core/types/settings';
 
 export type ClaudeSafeMode = 'acceptEdits' | 'default';
 
 export interface ClaudeProviderSettings {
   safeMode: ClaudeSafeMode;
+  systemPromptMode: SystemPromptMode;
   cliPath: string;
   cliPathsByHost: HostnameCliPaths;
   loadUserSettings: boolean;
@@ -22,6 +24,7 @@ export interface ClaudeProviderSettings {
 
 export const DEFAULT_CLAUDE_PROVIDER_SETTINGS: Readonly<ClaudeProviderSettings> = Object.freeze({
   safeMode: 'acceptEdits',
+  systemPromptMode: 'custom',
   cliPath: '',
   cliPathsByHost: {},
   loadUserSettings: true,
@@ -36,7 +39,7 @@ export const DEFAULT_CLAUDE_PROVIDER_SETTINGS: Readonly<ClaudeProviderSettings> 
 });
 
 export function getClaudeProviderSettings(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
 ): ClaudeProviderSettings {
   const config = getProviderConfig(settings, 'claude');
 
@@ -44,6 +47,8 @@ export function getClaudeProviderSettings(
     safeMode: (config.safeMode as ClaudeSafeMode | undefined)
       ?? (settings.claudeSafeMode as ClaudeSafeMode | undefined)
       ?? DEFAULT_CLAUDE_PROVIDER_SETTINGS.safeMode,
+    systemPromptMode: (config.systemPromptMode as SystemPromptMode | undefined)
+      ?? DEFAULT_CLAUDE_PROVIDER_SETTINGS.systemPromptMode,
     cliPath: (config.cliPath as string | undefined)
       ?? (settings.claudeCliPath as string | undefined)
       ?? DEFAULT_CLAUDE_PROVIDER_SETTINGS.cliPath,
@@ -78,7 +83,7 @@ export function getClaudeProviderSettings(
 }
 
 export function updateClaudeProviderSettings(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   updates: Partial<ClaudeProviderSettings>,
 ): ClaudeProviderSettings {
   const next = {

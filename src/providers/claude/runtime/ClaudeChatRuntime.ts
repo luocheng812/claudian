@@ -73,6 +73,7 @@ import { encodeClaudeTurn } from '../prompt/ClaudeTurnEncoder';
 import { isContextWindowEvent, isSessionInitEvent, isStreamChunk } from '../sdk/typeGuards';
 import type { TransformEvent } from '../sdk/types';
 import { getClaudeProviderSettings } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { createTransformStreamState, transformSDKMessage } from '../stream/transformClaudeMessage';
 import { type ClaudeProviderState, getClaudeState } from '../types/providerState';
 import { createClaudeApprovalCallback } from './ClaudeApprovalHandler';
@@ -85,7 +86,7 @@ import {
   type QueryOptionsContext,
 } from './ClaudeQueryOptionsBuilder';
 import { executeClaudeRewind } from './ClaudeRewindService';
-import { SessionManager } from './ClaudeSessionManager';
+import { SessionManager } from '../../../core/session/SessionManager';
 import {
   buildClaudePromptWithImages,
   buildClaudeSDKUserMessage,
@@ -630,7 +631,7 @@ export class ClaudianService implements ChatRuntime {
    */
   private getScopedSettings(): ClaudianSettings {
     return ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      this.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.plugin.settings),
       this.providerId,
     ) as unknown as ClaudianSettings;
   }
@@ -1777,7 +1778,7 @@ export class ClaudianService implements ChatRuntime {
   private resolveSDKPermissionMode(mode: PermissionMode): SDKPermissionMode {
     return QueryOptionsBuilder.resolveClaudeSdkPermissionMode(
       mode,
-      getClaudeProviderSettings(this.plugin.settings as unknown as Record<string, unknown>).safeMode,
+      getClaudeProviderSettings(toSettingsBag(this.plugin.settings)).safeMode,
     ) as SDKPermissionMode;
   }
 }

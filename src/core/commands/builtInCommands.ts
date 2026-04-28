@@ -8,7 +8,7 @@
 import { ProviderRegistry } from '../providers/ProviderRegistry';
 import type { ProviderCapabilities, ProviderId } from '../providers/types';
 
-export type BuiltInCommandAction = 'clear' | 'add-dir' | 'resume' | 'fork';
+export type BuiltInCommandAction = 'clear' | 'add-dir' | 'resume' | 'fork' | 'help' | 'model' | 'export' | 'template' | 'search';
 type BuiltInCommandCapability = 'supportsNativeHistory' | 'supportsFork';
 type BuiltInCommandSupportContext = ProviderId | Pick<ProviderCapabilities, BuiltInCommandCapability>;
 
@@ -56,6 +56,37 @@ export const BUILT_IN_COMMANDS: BuiltInCommand[] = [
     description: 'Fork entire conversation to new session',
     action: 'fork',
     requiredCapability: 'supportsFork',
+  },
+  {
+    name: 'help',
+    description: 'List all available commands',
+    action: 'help',
+  },
+  {
+    name: 'model',
+    description: 'Switch to a different model',
+    action: 'model',
+    hasArgs: true,
+    argumentHint: '[model-name]',
+  },
+  {
+    name: 'export',
+    description: 'Export conversation to a markdown file',
+    action: 'export',
+  },
+  {
+    name: 'template',
+    description: 'Insert a saved prompt template',
+    action: 'template',
+    hasArgs: true,
+    argumentHint: '[template-name]',
+  },
+  {
+    name: 'search',
+    description: 'Search the web and insert results',
+    action: 'search',
+    hasArgs: true,
+    argumentHint: '[query]',
   },
 ];
 

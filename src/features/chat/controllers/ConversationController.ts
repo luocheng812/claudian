@@ -15,6 +15,8 @@ import type { FileContextManager } from '../ui/FileContext';
 import type { ImageContextManager } from '../ui/ImageContext';
 import type { ExternalContextSelector, McpServerSelector } from '../ui/InputToolbar';
 import type { StatusPanel } from '../ui/StatusPanel';
+import { GreetingService } from './conversation/GreetingService';
+import { TitleService } from './conversation/TitleService';
 
 export interface ConversationCallbacks {
   onNewConversation?: () => void;
@@ -50,7 +52,7 @@ type SaveOptions = {
 
 export type HistoryConversationOpenState = 'closed' | 'open' | 'current';
 
-type HistoryRenderOptions = {
+export type HistoryRenderOptions = {
   onSelectConversation: (id: string) => Promise<void>;
   onOpenConversationInNewTab?: (id: string, activate?: boolean) => Promise<void>;
   getConversationOpenState?: (id: string) => HistoryConversationOpenState;
@@ -60,10 +62,12 @@ type HistoryRenderOptions = {
 export class ConversationController {
   private deps: ConversationControllerDeps;
   private callbacks: ConversationCallbacks;
+  private greetingService: GreetingService;
 
   constructor(deps: ConversationControllerDeps, callbacks: ConversationCallbacks = {}) {
     this.deps = deps;
     this.callbacks = callbacks;
+    this.greetingService = new GreetingService({ plugin: deps.plugin });
   }
 
   private getAgentService(): ChatRuntime | null {
@@ -779,58 +783,7 @@ export class ConversationController {
 
   /** Generates a dynamic greeting based on time/day. */
   getGreeting(): string {
-    const now = new Date();
-    const hour = now.getHours();
-    const day = now.getDay(); // 0 = Sunday, 6 = Saturday
-    const name = this.deps.plugin.settings.userName?.trim();
-
-    // Helper to optionally personalize a greeting (with fallback for no-name case)
-    const personalize = (base: string, noNameFallback?: string): string =>
-      name ? `${base}, ${name}` : (noNameFallback ?? base);
-
-    // Day-specific greetings (some personalized, some universal)
-    const dayGreetings: Record<number, string[]> = {
-      0: [personalize('Happy Sunday'), 'Sunday session?', 'Welcome to the weekend'],
-      1: [personalize('Happy Monday'), personalize('Back at it', 'Back at it!')],
-      2: [personalize('Happy Tuesday')],
-      3: [personalize('Happy Wednesday')],
-      4: [personalize('Happy Thursday')],
-      5: [personalize('Happy Friday'), personalize('That Friday feeling')],
-      6: [personalize('Happy Saturday', 'Happy Saturday!'), personalize('Welcome to the weekend')],
-    };
-
-    // Time-specific greetings
-    const getTimeGreetings = (): string[] => {
-      if (hour >= 5 && hour < 12) {
-        return [personalize('Good morning'), 'Coffee and Claudian time?'];
-      } else if (hour >= 12 && hour < 18) {
-        return [personalize('Good afternoon'), personalize('Hey there'), personalize("How's it going") + '?'];
-      } else if (hour >= 18 && hour < 22) {
-        return [personalize('Good evening'), personalize('Evening'), personalize('How was your day') + '?'];
-      } else {
-        return ['Hello, night owl', personalize('Evening')];
-      }
-    };
-
-    // General greetings
-    const generalGreetings = [
-      personalize('Hey there'),
-      name ? `Hi ${name}, how are you?` : 'Hi, how are you?',
-      personalize("How's it going") + '?',
-      personalize('Welcome back') + '!',
-      personalize("What's new") + '?',
-      ...(name ? [`${name} returns!`] : []),
-      'You are absolutely right!',
-    ];
-
-    // Combine day + time + general greetings, pick randomly
-    const allGreetings = [
-      ...(dayGreetings[day] || []),
-      ...getTimeGreetings(),
-      ...generalGreetings,
-    ];
-
-    return allGreetings[Math.floor(Math.random() * allGreetings.length)];
+    return this.greetingService.getGreeting();
   }
 
   /** Updates welcome element visibility based on message count. */
@@ -872,62 +825,13 @@ export class ConversationController {
 
   /** Generates a fallback title from the first message (used when AI fails). */
   generateFallbackTitle(firstMessage: string): string {
-    const firstSentence = firstMessage.split(/[.!?\n]/)[0].trim();
-    const autoTitle = firstSentence.substring(0, 50);
-    const suffix = firstSentence.length > 50 ? '...' : '';
-    return `${autoTitle}${suffix}`;
+    return TitleService.generateFallbackTitle(firstMessage);
   }
 
   /** Regenerates AI title for a conversation. */
-  async regenerateTitle(conversationId: string): Promise<void> {
-    const { plugin } = this.deps;
-    if (!plugin.settings.enableAutoTitleGeneration) return;
-
-    // Title generation is delegated to the active provider service
-    const fullConv = await plugin.getConversationById(conversationId);
-    if (!fullConv || fullConv.messages.length < 1) return;
-
-    const titleService = this.deps.getTitleGenerationService();
-    if (!titleService) return;
-
-    // Find first user message by role (not by index)
-    const firstUserMsg = fullConv.messages.find(m => m.role === 'user');
-    if (!firstUserMsg) return;
-
-    const userContent = firstUserMsg.displayContent || firstUserMsg.content;
-
-    // Store current title to check if user renames during generation
-    const expectedTitle = fullConv.title;
-
-    // Set pending status before starting generation
-    await plugin.updateConversation(conversationId, { titleGenerationStatus: 'pending' });
-    this.updateHistoryDropdown();
-
-    // Fire async AI title generation
-    await titleService.generateTitle(
-      conversationId,
-      userContent,
-      async (convId, result) => {
-        // Check if conversation still exists and user hasn't manually renamed
-        const currentConv = await plugin.getConversationById(convId);
-        if (!currentConv) return;
-
-        // Only apply AI title if user hasn't manually renamed (title still matches expected)
-        const userManuallyRenamed = currentConv.title !== expectedTitle;
-
-        if (result.success && !userManuallyRenamed) {
-          await plugin.renameConversation(convId, result.title);
-          await plugin.updateConversation(convId, { titleGenerationStatus: 'success' });
-        } else if (!userManuallyRenamed) {
-          // Keep existing title, mark as failed (only if user hasn't renamed)
-          await plugin.updateConversation(convId, { titleGenerationStatus: 'failed' });
-        } else {
-          // User manually renamed, clear the status (user's choice takes precedence)
-          await plugin.updateConversation(convId, { titleGenerationStatus: undefined });
-        }
-        this.updateHistoryDropdown();
-      }
-    );
+  regenerateTitle(conversationId: string): Promise<void> {
+    const titleService = new TitleService({ plugin: this.deps.plugin, getTitleGenerationService: this.deps.getTitleGenerationService });
+    return titleService.regenerateTitle(conversationId, () => this.updateHistoryDropdown());
   }
 
   /** Formats a timestamp for display. */

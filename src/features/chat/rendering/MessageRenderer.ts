@@ -2,6 +2,7 @@ import type { App, Component } from 'obsidian';
 import { MarkdownRenderer, Notice } from 'obsidian';
 
 import { DEFAULT_CHAT_PROVIDER_ID, type ProviderCapabilities } from '../../../core/providers/types';
+import { hasArtifacts, parseArtifacts, renderArtifact, stripArtifacts } from './ArtifactRenderer';
 import {
   isSubagentToolName,
   isWriteEditTool,
@@ -10,7 +11,8 @@ import {
 import type { ChatMessage, ImageAttachment, SubagentInfo, ToolCallInfo } from '../../../core/types';
 import { t } from '../../../i18n/i18n';
 import type ClaudianPlugin from '../../../main';
-import { formatDurationMmSs } from '../../../utils/date';
+import { getVaultPath } from '../../../utils/path';
+import { formatDurationMmSs, formatMessageTimestamp } from '../../../utils/date';
 import { processFileLinks, registerFileLinkHandler } from '../../../utils/fileLink';
 import { replaceImageEmbedsWithHtml } from '../../../utils/imageEmbed';
 import { findRewindContext } from '../rewind';
@@ -33,11 +35,20 @@ export class MessageRenderer {
   private rewindCallback?: (messageId: string) => Promise<void>;
   private getCapabilities: () => ProviderCapabilities;
   private forkCallback?: (messageId: string) => Promise<void>;
+  private regenerateCallback?: (messageId: string) => Promise<void>;
+  private editCallback?: (messageId: string) => Promise<void>;
   private liveMessageEls = new Map<string, HTMLElement>();
+  private abortController: AbortController;
 
   private static readonly REWIND_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`;
 
+  private static readonly COPY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+
+  private static readonly REGENERATE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg>`;
+
   private static readonly FORK_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>`;
+
+  private static readonly EDIT_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`;
 
   constructor(
     plugin: ClaudianPlugin,
@@ -46,6 +57,8 @@ export class MessageRenderer {
     rewindCallback?: (messageId: string) => Promise<void>,
     forkCallback?: (messageId: string) => Promise<void>,
     getCapabilities?: () => ProviderCapabilities,
+    regenerateCallback?: (messageId: string) => Promise<void>,
+    editCallback?: (messageId: string) => Promise<void>,
   ) {
     this.app = plugin.app;
     this.plugin = plugin;
@@ -53,6 +66,7 @@ export class MessageRenderer {
     this.messagesEl = messagesEl;
     this.rewindCallback = rewindCallback;
     this.forkCallback = forkCallback;
+    this.editCallback = editCallback;
     this.getCapabilities = getCapabilities ?? (() => ({
       providerId: DEFAULT_CHAT_PROVIDER_ID,
       supportsPersistentRuntime: false,
@@ -67,14 +81,40 @@ export class MessageRenderer {
       supportsTurnSteer: false,
       reasoningControl: 'none' as const,
     }));
+    this.regenerateCallback = regenerateCallback;
+    this.abortController = new AbortController();
 
     // Register delegated click handler for file links
     registerFileLinkHandler(this.app, this.messagesEl, this.component);
   }
 
+  /** Cleans up all resources and removes event listeners. */
+  destroy(): void {
+    this.abortController.abort();
+    // Remove any open modal overlays (image viewer, code confirm) that may remain on document.body
+    if (typeof document !== 'undefined') {
+      document.body.querySelectorAll('.claudian-image-modal-overlay, .claudian-confirm-overlay').forEach(el => el.remove());
+    }
+    this.liveMessageEls.clear();
+    this.messagesEl.empty();
+    this.rewindCallback = undefined;
+    this.forkCallback = undefined;
+    this.regenerateCallback = undefined;
+    this.editCallback = undefined;
+  }
+
+  private get signal(): AbortSignal {
+    return this.abortController.signal;
+  }
+
   /** Sets the messages container element. */
   setMessagesEl(el: HTMLElement): void {
     this.messagesEl = el;
+  }
+
+  /** Sets the regenerate callback (can be wired after inputController init). */
+  setRegenerateCallback(cb: (messageId: string) => Promise<void>): void {
+    this.regenerateCallback = cb;
   }
 
   private getSubagentLifecycleAdapter(toolName?: string) {
@@ -121,8 +161,11 @@ export class MessageRenderer {
         const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
         void this.renderContent(textEl, textToShow);
         this.addUserCopyButton(msgEl, textToShow);
+        if (this.editCallback) {
+          this.addEditButton(msgEl, msg.id);
+        }
       }
-      if (this.rewindCallback || this.forkCallback) {
+      if (this.rewindCallback || this.forkCallback || this.editCallback) {
         this.liveMessageEls.set(msg.id, msgEl);
       }
     }
@@ -243,12 +286,18 @@ export class MessageRenderer {
 
     const contentEl = msgEl.createDiv({ cls: 'claudian-message-content', attr: { dir: 'auto' } });
 
+    // Add timestamp if there's a gap from the previous message
+    this.addTimestampIfNeeded(msg, msgEl, allMessages, index);
+
     if (msg.role === 'user') {
       const textToShow = msg.displayContent ?? msg.content;
       if (textToShow) {
         const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
         void this.renderContent(textEl, textToShow);
         this.addUserCopyButton(msgEl, textToShow);
+        if (this.editCallback) {
+          this.addEditButton(msgEl, msg.id);
+        }
       }
       if (msg.userMessageId && this.isRewindEligible(allMessages, index)) {
         if (this.rewindCallback) {
@@ -263,6 +312,10 @@ export class MessageRenderer {
       if (msg.isInterrupt) {
         this.appendInterruptIndicator(contentEl);
       }
+      // Add regenerate button for assistant messages
+      if (this.regenerateCallback && msg.assistantMessageId) {
+        this.addRegenerateButton(msgEl, msg.id);
+      }
     }
   }
 
@@ -271,6 +324,27 @@ export class MessageRenderer {
     if (msg.toolCalls && msg.toolCalls.length > 0) return true;
     if (msg.contentBlocks && msg.contentBlocks.length > 0) return true;
     return false;
+  }
+
+  private addTimestampIfNeeded(
+    msg: ChatMessage,
+    msgEl: HTMLElement,
+    allMessages?: ChatMessage[],
+    index?: number,
+  ): void {
+    if (!allMessages || index === undefined || index === 0) return;
+
+    const prevMsg = allMessages[index - 1];
+    const gapMs = msg.timestamp - prevMsg.timestamp;
+    if (gapMs < 60_000) return; // Skip if less than 1 minute gap
+
+    const tsEl = msgEl.createDiv({ cls: 'claudian-message-timestamp' });
+    tsEl.setText(formatMessageTimestamp(msg.timestamp));
+    if (msg.role === 'user') {
+      tsEl.addClass('claudian-timestamp-right');
+    } else {
+      tsEl.addClass('claudian-timestamp-left');
+    }
   }
 
   private isRewindEligible(allMessages?: ChatMessage[], index?: number): boolean {
@@ -309,9 +383,24 @@ export class MessageRenderer {
           if (!block.content || !block.content.trim()) {
             continue;
           }
-          const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-          void this.renderContent(textEl, block.content);
-          this.addTextCopyButton(textEl, block.content);
+          // Check for <artifact> tags and render them as cards
+          if (hasArtifacts(block.content)) {
+            const artifacts = parseArtifacts(block.content);
+            const textWithoutArtifacts = stripArtifacts(block.content);
+            // Render remaining text (if any)
+            if (textWithoutArtifacts) {
+              const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
+              void this.renderContent(textEl, textWithoutArtifacts);
+            }
+            // Render artifact cards
+            for (const artifact of artifacts) {
+              renderArtifact(contentEl, artifact);
+            }
+          } else {
+            const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
+            void this.renderContent(textEl, block.content);
+            this.addTextCopyButton(textEl, block.content);
+          }
         } else if (block.type === 'tool_use') {
           const toolCall = msg.toolCalls?.find(tc => tc.id === block.toolId);
           if (toolCall) {
@@ -520,7 +609,7 @@ export class MessageRenderer {
       // Click to view full size
       imgEl.addEventListener('click', () => {
         void this.showFullImage(image);
-      });
+      }, { signal: this.signal });
     }
   }
 
@@ -549,16 +638,20 @@ export class MessageRenderer {
       }
     };
 
+    const handleOverlayClick = (e: MouseEvent) => {
+      if (e.target === overlay) close();
+    };
+
     const close = () => {
+      closeBtn.removeEventListener('click', close);
+      overlay.removeEventListener('click', handleOverlayClick);
       document.removeEventListener('keydown', handleEsc);
       overlay.remove();
     };
 
     closeBtn.addEventListener('click', close);
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) close();
-    });
-    document.addEventListener('keydown', handleEsc);
+    overlay.addEventListener('click', handleOverlayClick);
+    document.addEventListener('keydown', handleEsc, { signal: this.signal });
   }
 
   /**
@@ -622,7 +715,7 @@ export class MessageRenderer {
               } catch {
                 // Clipboard API may fail in non-secure contexts
               }
-            });
+            }, { signal: this.signal });
           }
         }
 
@@ -630,6 +723,27 @@ export class MessageRenderer {
         const copyBtn = pre.querySelector('.copy-code-button');
         if (copyBtn) {
           wrapper.appendChild(copyBtn);
+        }
+
+        // Add "Run" button for executable code blocks (shell/python)
+        const execCode = pre.querySelector('code[class*="language-"]');
+        if (execCode) {
+          const langMatch = execCode.className.match(/language-(\w+)/);
+          const lang = langMatch?.[1]?.toLowerCase();
+          if (lang && MessageRenderer.RUNNABLE_LANGS.has(lang)) {
+            const runBtn = createEl('span', {
+              cls: 'claudian-code-run-btn',
+              attr: { 'aria-label': 'Run code block' },
+            });
+            runBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>`;
+            wrapper.appendChild(runBtn);
+
+            runBtn.addEventListener('click', async (e) => {
+              e.stopPropagation();
+              const codeText = execCode.textContent || '';
+              await this.executeCodeBlock(wrapper, lang, codeText);
+            }, { signal: this.signal });
+          }
         }
       });
 
@@ -648,7 +762,7 @@ export class MessageRenderer {
   // ============================================
 
   /** Clipboard icon SVG for copy button. */
-  private static readonly COPY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
+  private static readonly TEXT_COPY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
 
   /**
    * Adds a copy button to a text block.
@@ -658,7 +772,7 @@ export class MessageRenderer {
    */
   addTextCopyButton(textEl: HTMLElement, markdown: string): void {
     const copyBtn = textEl.createSpan({ cls: 'claudian-text-copy-btn' });
-    copyBtn.innerHTML = MessageRenderer.COPY_ICON;
+    copyBtn.innerHTML = MessageRenderer.TEXT_COPY_ICON;
 
     let feedbackTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -683,11 +797,11 @@ export class MessageRenderer {
       copyBtn.classList.add('copied');
 
       feedbackTimeout = setTimeout(() => {
-        copyBtn.innerHTML = MessageRenderer.COPY_ICON;
+        copyBtn.innerHTML = MessageRenderer.TEXT_COPY_ICON;
         copyBtn.classList.remove('copied');
         feedbackTimeout = null;
       }, 1500);
-    });
+    }, { signal: this.signal });
   }
 
   refreshActionButtons(msg: ChatMessage, allMessages?: ChatMessage[], index?: number): void {
@@ -708,7 +822,8 @@ export class MessageRenderer {
   private cleanupLiveMessageEl(msgId: string, msgEl: HTMLElement): void {
     const needsRewind = this.rewindCallback && !msgEl.querySelector('.claudian-message-rewind-btn');
     const needsFork = this.forkCallback && !msgEl.querySelector('.claudian-message-fork-btn');
-    if (!needsRewind && !needsFork) {
+    const needsEdit = this.editCallback && !msgEl.querySelector('.claudian-message-edit-btn');
+    if (!needsRewind && !needsFork && !needsEdit) {
       this.liveMessageEls.delete(msgId);
     }
   }
@@ -719,10 +834,42 @@ export class MessageRenderer {
     return msgEl.createDiv({ cls: 'claudian-user-msg-actions' });
   }
 
+  private addRegenerateButton(msgEl: HTMLElement, messageId: string): void {
+    const toolbar = this.getOrCreateActionsToolbar(msgEl);
+    const btn = toolbar.createSpan({ cls: 'claudian-message-regenerate-btn' });
+    if (toolbar.firstChild !== btn) toolbar.insertBefore(btn, toolbar.firstChild);
+    btn.innerHTML = MessageRenderer.REGENERATE_ICON;
+    btn.setAttribute('aria-label', 'Regenerate response');
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await this.regenerateCallback?.(messageId);
+      } catch (err) {
+        new Notice(`Regenerate failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      }
+    }, { signal: this.signal });
+  }
+
+  private addEditButton(msgEl: HTMLElement, messageId: string): void {
+    const toolbar = this.getOrCreateActionsToolbar(msgEl);
+    const btn = toolbar.createSpan({ cls: 'claudian-message-edit-btn' });
+    if (toolbar.firstChild !== btn) toolbar.insertBefore(btn, toolbar.firstChild);
+    btn.innerHTML = MessageRenderer.EDIT_ICON;
+    btn.setAttribute('aria-label', 'Edit message');
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await this.editCallback?.(messageId);
+      } catch (err) {
+        new Notice(`Edit failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      }
+    }, { signal: this.signal });
+  }
+
   private addUserCopyButton(msgEl: HTMLElement, content: string): void {
     const toolbar = this.getOrCreateActionsToolbar(msgEl);
     const copyBtn = toolbar.createSpan({ cls: 'claudian-user-msg-copy-btn' });
-    copyBtn.innerHTML = MessageRenderer.COPY_ICON;
+    copyBtn.innerHTML = MessageRenderer.TEXT_COPY_ICON;
     copyBtn.setAttribute('aria-label', 'Copy message');
 
     let feedbackTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -739,11 +886,11 @@ export class MessageRenderer {
       copyBtn.setText('copied!');
       copyBtn.classList.add('copied');
       feedbackTimeout = setTimeout(() => {
-        copyBtn.innerHTML = MessageRenderer.COPY_ICON;
+        copyBtn.innerHTML = MessageRenderer.TEXT_COPY_ICON;
         copyBtn.classList.remove('copied');
         feedbackTimeout = null;
       }, 1500);
-    });
+    }, { signal: this.signal });
   }
 
   private addRewindButton(msgEl: HTMLElement, messageId: string): void {
@@ -760,7 +907,7 @@ export class MessageRenderer {
       } catch (err) {
         new Notice(t('chat.rewind.failed', { error: err instanceof Error ? err.message : 'Unknown error' }));
       }
-    });
+    }, { signal: this.signal });
   }
 
   private addForkButton(msgEl: HTMLElement, messageId: string): void {
@@ -777,6 +924,112 @@ export class MessageRenderer {
       } catch (err) {
         new Notice(t('chat.fork.failed', { error: err instanceof Error ? err.message : 'Unknown error' }));
       }
+    }, { signal: this.signal });
+  }
+
+  // ============================================
+  // Code Block Execution
+  // ============================================
+
+  private static readonly RUNNABLE_LANGS = new Set(['shell', 'bash', 'sh', 'python']);
+
+  private async executeCodeBlock(wrapper: HTMLElement, lang: string, code: string): Promise<void> {
+    // Confirm before execution
+    const confirmed = await this.showCodeExecutionConfirm(lang, code);
+    if (!confirmed) return;
+
+    // Remove previous output if any
+    const prevOutput = wrapper.querySelector('.claudian-code-output');
+    if (prevOutput) prevOutput.remove();
+
+    // Show running state
+    const outputEl = wrapper.createDiv({ cls: 'claudian-code-output claudian-code-output-running' });
+    outputEl.createSpan({ text: 'Running...', cls: 'claudian-code-output-status' });
+
+    try {
+      const vaultPath = getVaultPath(this.app) ?? undefined;
+      const command = lang === 'python' ? `python3 -c ${JSON.stringify(code)}` : code;
+      const { exec } = require('child_process') as typeof import('child_process');
+
+      const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+        exec(command, { cwd: vaultPath, timeout: 30000, maxBuffer: 1024 * 1024 }, (err: Error | null, stdout: string, stderr: string) => {
+          if (err && !stdout && !stderr) {
+            reject(err);
+          } else {
+            resolve({ stdout: stdout || '', stderr: stderr || '' });
+          }
+        });
+      });
+
+      outputEl.removeClass('claudian-code-output-running');
+      outputEl.addClass('claudian-code-output-done');
+      outputEl.empty();
+
+      if (result.stdout.trim()) {
+        const stdoutEl = outputEl.createDiv({ cls: 'claudian-code-output-stdout' });
+        stdoutEl.createSpan({ cls: 'claudian-code-output-label', text: 'stdout:' });
+        const pre = stdoutEl.createEl('pre', { cls: 'claudian-code-output-text' });
+        pre.textContent = result.stdout.length > 5000 ? result.stdout.slice(0, 5000) + '\n... (truncated)' : result.stdout;
+      }
+      if (result.stderr.trim()) {
+        const stderrEl = outputEl.createDiv({ cls: 'claudian-code-output-stderr' });
+        stderrEl.createSpan({ cls: 'claudian-code-output-label', text: 'stderr:' });
+        const pre = stderrEl.createEl('pre', { cls: 'claudian-code-output-text' });
+        pre.textContent = result.stderr.length > 5000 ? result.stderr.slice(0, 5000) + '\n... (truncated)' : result.stderr;
+      }
+      if (!result.stdout.trim() && !result.stderr.trim()) {
+        outputEl.createSpan({ cls: 'claudian-code-output-status', text: 'Done (no output)' });
+      }
+    } catch (err) {
+      outputEl.removeClass('claudian-code-output-running');
+      outputEl.addClass('claudian-code-output-error');
+      outputEl.empty();
+      outputEl.createSpan({ cls: 'claudian-code-output-label', text: 'Error:' });
+      const pre = outputEl.createEl('pre', { cls: 'claudian-code-output-text' });
+      pre.textContent = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  private showCodeExecutionConfirm(lang: string, code: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const overlay = document.body.createDiv({ cls: 'claudian-confirm-overlay' });
+      const modal = overlay.createDiv({ cls: 'claudian-confirm-modal' });
+      modal.createDiv({ cls: 'claudian-confirm-title', text: `Run ${lang} code block?` });
+
+      const codePreview = modal.createDiv({ cls: 'claudian-confirm-code' });
+      const previewText = code.length > 300 ? code.slice(0, 300) + '\n...' : code;
+      codePreview.createEl('pre', { text: previewText });
+
+      const warning = modal.createDiv({ cls: 'claudian-confirm-warning' });
+      warning.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+      warning.createSpan({ text: ' This will execute code on your machine.' });
+
+      const btnRow = modal.createDiv({ cls: 'claudian-confirm-btns' });
+      const cancelBtn = btnRow.createEl('button', { text: 'Cancel', cls: 'claudian-confirm-cancel' });
+      const runBtn = btnRow.createEl('button', { text: 'Run', cls: 'claudian-confirm-run' });
+
+      const handleCancel = () => close(false);
+      const handleRun = () => close(true);
+      const handleOverlayClick = (e: MouseEvent) => {
+        if (e.target === overlay) close(false);
+      };
+      const handleOverlayKeydown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') close(false);
+      };
+
+      const close = (result: boolean) => {
+        cancelBtn.removeEventListener('click', handleCancel);
+        runBtn.removeEventListener('click', handleRun);
+        overlay.removeEventListener('click', handleOverlayClick);
+        overlay.removeEventListener('keydown', handleOverlayKeydown);
+        overlay.remove();
+        resolve(result);
+      };
+
+      cancelBtn.addEventListener('click', handleCancel);
+      runBtn.addEventListener('click', handleRun);
+      overlay.addEventListener('click', handleOverlayClick);
+      overlay.addEventListener('keydown', handleOverlayKeydown);
     });
   }
 

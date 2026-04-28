@@ -93,7 +93,13 @@
     },
     "systemPrompt": {
       "name": "自定义系统提示词",
-      "desc": "附加到默认系统提示词的额外指令"
+      "desc": "自定义指令用于系统提示词。实际效果取决于系统提示词模式设置（见各 Provider 设置页）。"
+    },
+    "systemPromptMode": {
+      "name": "系统提示词模式",
+      "desc": "自定义：使用 Claudian 内置提示词（含 Obsidian 仓库规则、用户名、媒体文件夹）。追加：使用 SDK 默认提示词并追加自定义指令。允许 AGENTS.md/CLAUDE.md 作为主要指令来源，但会丢失 Obsidian 专属上下文。",
+      "custom": "自定义 (Claudian)",
+      "append": "追加 (SDK 默认)"
     },
     "autoTitle": {
       "name": "自动生成对话标题",
@@ -299,28 +305,28 @@
       "desc": "更改插件界面的显示语言"
     },
     "codebuddySafeMode": {
-      "name": "Safe mode",
-      "desc": "Controls how CodeBuddy asks for permission before executing tools."
+      "name": "安全模式",
+      "desc": "控制 CodeBuddy 在执行工具前如何请求权限。"
     },
     "codebuddyLoadUserSettings": {
-      "name": "Load user settings",
-      "desc": "Load CodeBuddy user settings from the CLI configuration."
+      "name": "加载用户设置",
+      "desc": "从 CLI 配置加载 CodeBuddy 用户设置。"
     },
     "codebuddyCustomModels": {
-      "desc": "Additional model IDs to show in the model selector, one per line."
+      "desc": "在模型选择器中显示的额外模型 ID，每行一个。"
     },
     "codebuddyMcpServers": {
-      "desc": "Configure Model Context Protocol servers that CodeBuddy can connect to for additional tools and data sources."
+      "desc": "配置 CodeBuddy 可连接的 Model Context Protocol 服务器，以获取额外的工具和数据源。"
     },
     "codebuddyEnvironment": {
-      "name": "CodeBuddy environment",
-      "desc": "CodeBuddy-owned runtime variables only. Use this for CODEBUDDY_* and CodeBuddy-specific toggles.",
+      "name": "CodeBuddy 环境",
+      "desc": "仅用于 CodeBuddy 运行时变量。用于 CODEBUDDY_* 和 CodeBuddy 特定的开关。",
       "placeholder": "CODEBUDDY_INTERNET_ENVIRONMENT=ioa\nCODEBUDDY_MODEL=custom-model"
     },
     "codebuddyAuth": {
-      "name": "Login status",
-      "desc": "Make sure you are logged in via the CodeBuddy CLI. Run \"codebuddy\" in your terminal to authenticate.",
-      "btn": "Open docs"
+      "name": "登录状态",
+      "desc": "请确保已通过 CodeBuddy CLI 登录。在终端运行 \"codebuddy\" 进行认证。",
+      "btn": "打开文档"
     }
   }
 }

@@ -1,7 +1,8 @@
 import { getProviderConfig, setProviderConfig } from '../../core/providers/providerConfig';
 import { getProviderEnvironmentVariables } from '../../core/providers/providerEnvironment';
 import { normalizeHostnameCliPaths } from '../../core/providers/providerSettingsHelpers';
-import type { HostnameCliPaths } from '../../core/types/settings';
+import type { SettingsBag } from '../../core/providers/settings/SettingsBag';
+import type { HostnameCliPaths, SystemPromptMode } from '../../core/types/settings';
 
 export interface CodebuddyProviderSettings {
   enabled: boolean;
@@ -11,6 +12,7 @@ export interface CodebuddyProviderSettings {
   environmentVariables: string;
   environmentHash: string;
   safeMode: CodebuddySafeMode;
+  systemPromptMode: SystemPromptMode;
   loadUserSettings: boolean;
   internetEnvironment: '' | 'internal' | 'ioa';
 }
@@ -25,12 +27,13 @@ export const DEFAULT_CODEBUDDY_PROVIDER_SETTINGS: Readonly<CodebuddyProviderSett
   environmentVariables: '',
   environmentHash: '',
   safeMode: 'acceptEdits',
+  systemPromptMode: 'custom',
   loadUserSettings: false,
   internetEnvironment: '',
 });
 
 export function getCodebuddyProviderSettings(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
 ): CodebuddyProviderSettings {
   const config = getProviderConfig(settings, 'codebuddy');
 
@@ -53,6 +56,8 @@ export function getCodebuddyProviderSettings(
     safeMode: (config.safeMode as CodebuddySafeMode | undefined)
       ?? (settings.codebuddySafeMode as CodebuddySafeMode | undefined)
       ?? DEFAULT_CODEBUDDY_PROVIDER_SETTINGS.safeMode,
+    systemPromptMode: (config.systemPromptMode as SystemPromptMode | undefined)
+      ?? DEFAULT_CODEBUDDY_PROVIDER_SETTINGS.systemPromptMode,
     loadUserSettings: (config.loadUserSettings as boolean | undefined)
       ?? DEFAULT_CODEBUDDY_PROVIDER_SETTINGS.loadUserSettings,
     internetEnvironment: (config.internetEnvironment as '' | 'internal' | 'ioa' | undefined)
@@ -61,7 +66,7 @@ export function getCodebuddyProviderSettings(
 }
 
 export function updateCodebuddyProviderSettings(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   updates: Partial<CodebuddyProviderSettings>,
 ): CodebuddyProviderSettings {
   const next = {

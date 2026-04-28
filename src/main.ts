@@ -4,17 +4,12 @@ patchSetMaxListenersForElectron();
 
 import './providers';
 
-import type { Editor } from 'obsidian';
-import { MarkdownView, Notice, Plugin } from 'obsidian';
+import { Plugin } from 'obsidian';
 
 import { DEFAULT_CLAUDIAN_SETTINGS } from './app/settings/defaultSettings';
 import { SharedStorageService } from './app/storage/SharedStorageService';
 import type { SharedAppStorage } from './core/bootstrap/storage';
-import {
-  getEnvironmentVariablesForScope as getScopedEnvironmentVariables,
-  getRuntimeEnvironmentText,
-  setEnvironmentVariablesForScope,
-} from './core/providers/providerEnvironment';
+import { ClaudianPluginAPIImpl, type ClaudianPluginAPI } from './core/api/ClaudianPluginAPI';
 import { ProviderRegistry } from './core/providers/ProviderRegistry';
 import { ProviderSettingsCoordinator } from './core/providers/ProviderSettingsCoordinator';
 import { ProviderWorkspaceRegistry } from './core/providers/ProviderWorkspaceRegistry';
@@ -30,21 +25,44 @@ import {
   VIEW_TYPE_CLAUDIAN,
 } from './core/types';
 import type { EnvironmentScope } from './core/types/settings';
+import { toSettingsBag } from './core/providers/settings/SettingsBag';
 import { ClaudianView } from './features/chat/ClaudianView';
-import { type InlineEditContext, InlineEditModal } from './features/inline-edit/ui/InlineEditModal';
 import { ClaudianSettingTab } from './features/settings/ClaudianSettings';
 import { setLocale } from './i18n/i18n';
 import type { Locale } from './i18n/types';
-import { buildCursorContext } from './utils/editor';
-import { getVaultPath } from './utils/path';
+import { CommandRegistry } from './app/plugin/CommandRegistry';
+import { ConversationManager } from './app/plugin/ConversationManager';
+import { EnvironmentManager } from './app/plugin/EnvironmentManager';
+import { ViewManager } from './app/plugin/ViewManager';
 
 export default class ClaudianPlugin extends Plugin {
   settings!: ClaudianSettings;
   storage!: SharedAppStorage;
-  private conversations: Conversation[] = [];
-  private lastKnownTabManagerState: AppTabManagerState | null = null;
+  conversationManager!: ConversationManager;
+  viewManager!: ViewManager;
+  environmentManager!: EnvironmentManager;
+  commandRegistry!: CommandRegistry;
+  private _api: ClaudianPluginAPIImpl | null = null;
+
+  get conversations() { return this.conversationManager?.getConversations() ?? []; }
+  set conversations(value: Conversation[]) { this.conversationManager?.setConversations(value); }
+  get lastKnownTabManagerState() { return this.viewManager?.getLastKnownTabManagerState() ?? null; }
+  set lastKnownTabManagerState(state: AppTabManagerState | null) { this.viewManager?.setLastKnownTabManagerState(state); }
+
+  /** @experimental Plugin API for external integrations. */
+  get api(): ClaudianPluginAPI {
+    if (!this._api) {
+      this._api = new ClaudianPluginAPIImpl(this);
+    }
+    return this._api;
+  }
 
   async onload() {
+    this.conversationManager = new ConversationManager(this);
+    this.viewManager = new ViewManager(this);
+    this.environmentManager = new EnvironmentManager(this);
+    this.commandRegistry = new CommandRegistry(this);
+
     await this.loadSettings();
     await ProviderWorkspaceRegistry.initializeAll(this);
 
@@ -57,116 +75,7 @@ export default class ClaudianPlugin extends Plugin {
       this.activateView();
     });
 
-    this.addCommand({
-      id: 'open-view',
-      name: 'Open chat view',
-      callback: () => {
-        this.activateView();
-      },
-    });
-
-    this.addCommand({
-      id: 'inline-edit',
-      name: 'Inline edit',
-      editorCallback: async (editor: Editor, ctx) => {
-        const view = ctx instanceof MarkdownView
-          ? ctx
-          : this.app.workspace.getActiveViewOfType(MarkdownView);
-        if (!view) {
-          new Notice('Inline edit unavailable: could not access the active markdown view.');
-          return;
-        }
-
-        const selectedText = editor.getSelection();
-        const notePath = view.file?.path || 'unknown';
-
-        let editContext: InlineEditContext;
-        if (selectedText.trim()) {
-          editContext = { mode: 'selection', selectedText };
-        } else {
-          const cursor = editor.getCursor();
-          const cursorContext = buildCursorContext(
-            (line) => editor.getLine(line),
-            editor.lineCount(),
-            cursor.line,
-            cursor.ch
-          );
-          editContext = { mode: 'cursor', cursorContext };
-        }
-
-        const modal = new InlineEditModal(
-          this.app,
-          this,
-          editor,
-          view,
-          editContext,
-          notePath,
-          () => this.getView()?.getActiveTab()?.ui.externalContextSelector?.getExternalContexts() ?? []
-        );
-        const result = await modal.openAndWait();
-
-        if (result.decision === 'accept' && result.editedText !== undefined) {
-          new Notice(editContext.mode === 'cursor' ? 'Inserted' : 'Edit applied');
-        }
-      },
-    });
-
-    this.addCommand({
-      id: 'new-tab',
-      name: 'New tab',
-      checkCallback: (checking: boolean) => {
-        if (!this.canCreateNewTab()) return false;
-
-        if (!checking) {
-          void this.openNewTab();
-        }
-        return true;
-      },
-    });
-
-    this.addCommand({
-      id: 'new-session',
-      name: 'New session (in current tab)',
-      checkCallback: (checking: boolean) => {
-        const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN)[0];
-        if (!leaf) return false;
-
-        const view = leaf.view as ClaudianView;
-        const tabManager = view.getTabManager();
-        if (!tabManager) return false;
-
-        const activeTab = tabManager.getActiveTab();
-        if (!activeTab) return false;
-
-        if (activeTab.state.isStreaming) return false;
-
-        if (!checking) {
-          tabManager.createNewConversation();
-        }
-        return true;
-      },
-    });
-
-    this.addCommand({
-      id: 'close-current-tab',
-      name: 'Close current tab',
-      checkCallback: (checking: boolean) => {
-        const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN)[0];
-        if (!leaf) return false;
-
-        const view = leaf.view as ClaudianView;
-        const tabManager = view.getTabManager();
-        if (!tabManager) return false;
-
-        if (!checking) {
-          const activeTabId = tabManager.getActiveTabId();
-          if (activeTabId) {
-            tabManager.closeTab(activeTabId);
-          }
-        }
-        return true;
-      },
-    });
+    this.commandRegistry.registerAll();
 
     this.addSettingTab(new ClaudianSettingTab(this.app, this));
   }
@@ -182,76 +91,12 @@ export default class ClaudianPlugin extends Plugin {
     }
   }
 
-  async activateView() {
-    const { workspace } = this.app;
-    let leaf = workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN)[0];
-
-    if (!leaf) {
-      const newLeaf = this.settings.openInMainTab
-        ? workspace.getLeaf('tab')
-        : workspace.getRightLeaf(false);
-      if (newLeaf) {
-        await newLeaf.setViewState({
-          type: VIEW_TYPE_CLAUDIAN,
-          active: true,
-        });
-        leaf = newLeaf;
-      }
-    }
-
-    if (leaf) {
-      workspace.revealLeaf(leaf);
-    }
-  }
-
-  private canCreateNewTab(): boolean {
-    const view = this.getView();
-    const tabManager = view?.getTabManager();
-
-    if (tabManager) {
-      return tabManager.canCreateTab();
-    }
-
-    if (view) {
-      return false;
-    }
-
-    return this.getLastKnownOpenTabCount() < this.getMaxTabsLimit();
-  }
-
-  private async ensureViewOpen(): Promise<ClaudianView | null> {
-    const existingView = this.getView();
-    if (existingView) {
-      return existingView;
-    }
-
-    await this.activateView();
-    return this.getView();
-  }
-
-  private async openNewTab(): Promise<void> {
-    const existingView = this.getView();
-    if (existingView) {
-      await existingView.createNewTab();
-      return;
-    }
-
-    const restoredTabCount = this.getLastKnownOpenTabCount();
-    const view = await this.ensureViewOpen();
-    if (!view) {
-      return;
-    }
-
-    // A cold-open view creates its initial tab during restore. Avoid stacking
-    // an extra blank tab on top when there was no prior layout to restore.
-    if (restoredTabCount === 0) {
-      return;
-    }
-
-    await view.createNewTab();
-  }
-
   async loadSettings() {
+    // Ensure sub-managers are initialized (tests may call loadSettings directly)
+    if (!this.conversationManager) this.conversationManager = new ConversationManager(this);
+    if (!this.viewManager) this.viewManager = new ViewManager(this);
+    if (!this.environmentManager) this.environmentManager = new EnvironmentManager(this);
+
     this.storage = new SharedStorageService(this);
     const { claudian } = await this.storage.initialize();
     this.lastKnownTabManagerState = await this.storage.getTabManagerState();
@@ -268,7 +113,7 @@ export default class ClaudianPlugin extends Plugin {
     }
 
     const didNormalizeProviderSelection = ProviderSettingsCoordinator.normalizeProviderSelection(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
     );
     const didNormalizeModelVariants = this.normalizeModelVariantSettings();
 
@@ -303,7 +148,7 @@ export default class ClaudianPlugin extends Plugin {
     const { changed, invalidatedConversations } = this.reconcileModelWithEnvironment();
 
     ProviderSettingsCoordinator.projectActiveProviderState(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
     );
 
     if (changed || didNormalizeModelVariants || didNormalizeProviderSelection) {
@@ -319,392 +164,146 @@ export default class ClaudianPlugin extends Plugin {
   }
 
   private backfillConversationResponseTimestamps(): Conversation[] {
-    const updated: Conversation[] = [];
-    for (const conv of this.conversations) {
-      if (conv.lastResponseAt != null) continue;
-      if (!conv.messages || conv.messages.length === 0) continue;
-
-      for (let i = conv.messages.length - 1; i >= 0; i--) {
-        const msg = conv.messages[i];
-        if (msg.role === 'assistant') {
-          conv.lastResponseAt = msg.timestamp;
-          updated.push(conv);
-          break;
-        }
-      }
-    }
-    return updated;
+    return this.conversationManager.backfillConversationResponseTimestamps();
   }
 
   normalizeModelVariantSettings(): boolean {
     return ProviderSettingsCoordinator.normalizeAllModelVariants(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
     );
   }
 
   async saveSettings() {
     ProviderSettingsCoordinator.normalizeProviderSelection(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
     );
     ProviderSettingsCoordinator.persistProjectedProviderState(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
     );
 
     await this.storage.saveClaudianSettings(this.settings);
   }
 
   /** Updates and persists environment variables, restarting processes to apply changes. */
-  async applyEnvironmentVariables(scope: EnvironmentScope, envText: string): Promise<void> {
-    await this.applyEnvironmentVariablesBatch([{ scope, envText }]);
+  applyEnvironmentVariables(scope: EnvironmentScope, envText: string): Promise<void> {
+    return this.environmentManager.applyEnvironmentVariables(scope, envText);
   }
 
-  async applyEnvironmentVariablesBatch(
+  applyEnvironmentVariablesBatch(
     updates: Array<{ scope: EnvironmentScope; envText: string }>,
   ): Promise<void> {
-    const settingsBag = this.settings as unknown as Record<string, unknown>;
-    const nextEnvironmentByScope = new Map<EnvironmentScope, string>();
-    for (const update of updates) {
-      nextEnvironmentByScope.set(update.scope, update.envText);
-    }
-
-    const changedScopes: EnvironmentScope[] = [];
-    for (const [scope, envText] of nextEnvironmentByScope) {
-      const currentValue = getScopedEnvironmentVariables(settingsBag, scope);
-      if (currentValue !== envText) {
-        changedScopes.push(scope);
-      }
-      setEnvironmentVariablesForScope(settingsBag, scope, envText);
-    }
-
-    if (changedScopes.length === 0) {
-      await this.saveSettings();
-      return;
-    }
-
-    const affectedProviderIds = this.getAffectedEnvironmentProviders(changedScopes);
-    const { changed, invalidatedConversations } = this.reconcileModelWithEnvironment(affectedProviderIds);
-    await this.saveSettings();
-
-    if (invalidatedConversations.length > 0) {
-      for (const conv of invalidatedConversations) {
-        await this.storage.sessions.saveMetadata(
-          this.storage.sessions.toSessionMetadata(conv)
-        );
-      }
-    }
-
-    const view = this.getView();
-    const tabManager = view?.getTabManager();
-
-    if (tabManager) {
-      const affectedTabs = tabManager.getAllTabs().filter((tab) => (
-        affectedProviderIds.includes(tab.providerId ?? DEFAULT_CHAT_PROVIDER_ID)
-      ));
-
-      for (const tab of affectedTabs) {
-        if (tab.state.isStreaming) {
-          tab.controllers.inputController?.cancelStreaming();
-        }
-      }
-
-      let failedTabs = 0;
-      if (changed) {
-        for (const tab of affectedTabs) {
-          if (!tab.service || !tab.serviceInitialized) {
-            continue;
-          }
-          try {
-            const externalContextPaths = tab.ui.externalContextSelector?.getExternalContexts() ?? [];
-            tab.service.resetSession();
-            await tab.service.ensureReady({ externalContextPaths });
-          } catch {
-            failedTabs++;
-          }
-        }
-      } else {
-        for (const tab of affectedTabs) {
-          if (!tab.service || !tab.serviceInitialized) {
-            continue;
-          }
-          try {
-            await tab.service.ensureReady({ force: true });
-          } catch {
-            failedTabs++;
-          }
-        }
-      }
-      if (failedTabs > 0) {
-        new Notice(`Environment changes applied, but ${failedTabs} affected tab(s) failed to restart.`);
-      }
-    }
-
-    for (const openView of this.getAllViews()) {
-      openView.refreshModelSelector();
-    }
-
-    const noticeText = changed
-      ? 'Environment variables applied. Sessions will be rebuilt on next message.'
-      : 'Environment variables applied.';
-    new Notice(noticeText);
+    return this.environmentManager.applyEnvironmentVariablesBatch(updates);
   }
 
   /** Returns the runtime environment variables (fixed at plugin load). */
   getActiveEnvironmentVariables(
     providerId: ProviderId = ProviderRegistry.resolveSettingsProviderId(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
     ),
   ): string {
-    return getRuntimeEnvironmentText(
-      this.settings as unknown as Record<string, unknown>,
-      providerId,
-    );
+    return this.environmentManager.getActiveEnvironmentVariables(providerId);
   }
 
   getEnvironmentVariablesForScope(scope: EnvironmentScope): string {
-    return getScopedEnvironmentVariables(
-      this.settings as unknown as Record<string, unknown>,
-      scope,
-    );
+    return this.environmentManager.getEnvironmentVariablesForScope(scope);
   }
 
   getResolvedProviderCliPath(providerId: ProviderId): string | null {
-    const cliResolver = ProviderWorkspaceRegistry.getCliResolver(providerId);
-    if (!cliResolver) {
-      return null;
-    }
-
-    return cliResolver.resolveFromSettings(this.settings as unknown as Record<string, unknown>);
+    return this.environmentManager.getResolvedProviderCliPath(providerId);
   }
 
-  private reconcileModelWithEnvironment(providerIds: ProviderId[] = ProviderRegistry.getRegisteredProviderIds()): {
+  reconcileModelWithEnvironment(providerIds: ProviderId[] = ProviderRegistry.getRegisteredProviderIds()): {
     changed: boolean;
     invalidatedConversations: Conversation[];
   } {
     return ProviderSettingsCoordinator.reconcileProviders(
-      this.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.settings),
       this.conversations,
       providerIds,
     );
   }
 
-  private getAffectedEnvironmentProviders(scopes: EnvironmentScope[]): ProviderId[] {
-    const registeredProviderIds = new Set(ProviderRegistry.getRegisteredProviderIds());
-    const affectedProviderIds = new Set<ProviderId>();
-
-    for (const scope of scopes) {
-      if (scope === 'shared') {
-        for (const providerId of registeredProviderIds) {
-          affectedProviderIds.add(providerId);
-        }
-        continue;
-      }
-
-      const providerId = scope.slice('provider:'.length) as ProviderId;
-      if (registeredProviderIds.has(providerId)) {
-        affectedProviderIds.add(providerId);
-      }
-    }
-
-    return Array.from(affectedProviderIds);
-  }
-
-  private generateConversationId(): string {
-    return `conv-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
-  }
-
-  private generateDefaultTitle(): string {
-    const now = new Date();
-    return now.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  }
-
-  private getConversationPreview(conv: Conversation): string {
-    const firstUserMsg = conv.messages.find(m => m.role === 'user');
-    if (!firstUserMsg) {
-      return 'New conversation';
-    }
-    return firstUserMsg.content.substring(0, 50) + (firstUserMsg.content.length > 50 ? '...' : '');
-  }
-
-  private async loadSdkMessagesForConversation(conversation: Conversation): Promise<void> {
-    await ProviderRegistry
-      .getConversationHistoryService(conversation.providerId)
-      .hydrateConversationHistory(conversation, getVaultPath(this.app));
-  }
-
-  async createConversation(options?: {
+  createConversation(options?: {
     providerId?: ProviderId;
     sessionId?: string;
   }): Promise<Conversation> {
-    const providerId = options?.providerId ?? DEFAULT_CHAT_PROVIDER_ID;
-    const sessionId = options?.sessionId;
-    const conversationId = sessionId ?? this.generateConversationId();
-    const conversation: Conversation = {
-      id: conversationId,
-      providerId,
-      title: this.generateDefaultTitle(),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      sessionId: sessionId ?? null,
-      messages: [],
-    };
-
-    this.conversations.unshift(conversation);
-    await this.storage.sessions.saveMetadata(
-      this.storage.sessions.toSessionMetadata(conversation)
-    );
-
-    return conversation;
+    return this.conversationManager.createConversation(options);
   }
 
-  async switchConversation(id: string): Promise<Conversation | null> {
-    const conversation = this.conversations.find(c => c.id === id);
-    if (!conversation) return null;
-
-    await this.loadSdkMessagesForConversation(conversation);
-
-    return conversation;
+  switchConversation(id: string): Promise<Conversation | null> {
+    return this.conversationManager.switchConversation(id);
   }
 
-  async deleteConversation(id: string): Promise<void> {
-    const index = this.conversations.findIndex(c => c.id === id);
-    if (index === -1) return;
-
-    const conversation = this.conversations[index];
-    this.conversations.splice(index, 1);
-
-    await ProviderRegistry
-      .getConversationHistoryService(conversation.providerId)
-      .deleteConversationSession(conversation, getVaultPath(this.app));
-
-    await this.storage.sessions.deleteMetadata(id);
-
-    for (const view of this.getAllViews()) {
-      const tabManager = view.getTabManager();
-      if (!tabManager) continue;
-
-      for (const tab of tabManager.getAllTabs()) {
-        if (tab.conversationId === id) {
-          tab.controllers.inputController?.cancelStreaming();
-          await tab.controllers.conversationController?.createNew({ force: true });
-        }
-      }
-    }
+  deleteConversation(id: string): Promise<void> {
+    return this.conversationManager.deleteConversation(id);
   }
 
-  async renameConversation(id: string, title: string): Promise<void> {
-    const conversation = this.conversations.find(c => c.id === id);
-    if (!conversation) return;
-
-    conversation.title = title.trim() || this.generateDefaultTitle();
-    conversation.updatedAt = Date.now();
-
-    await this.storage.sessions.saveMetadata(
-      this.storage.sessions.toSessionMetadata(conversation)
-    );
+  renameConversation(id: string, title: string): Promise<void> {
+    return this.conversationManager.renameConversation(id, title);
   }
 
-  async updateConversation(id: string, updates: Partial<Conversation>): Promise<void> {
-    const conversation = this.conversations.find(c => c.id === id);
-    if (!conversation) return;
-
-    // providerId is immutable — strip it from updates to prevent accidental mutation
-    const { providerId: _, ...safeUpdates } = updates;
-    Object.assign(conversation, safeUpdates, { updatedAt: Date.now() });
-
-    await this.storage.sessions.saveMetadata(
-      this.storage.sessions.toSessionMetadata(conversation)
-    );
-
-    // Clear image data from memory after save (data is persisted by SDK).
-    // Skip for pending forks: their deep-cloned images aren't in SDK storage yet.
-    if (!ProviderRegistry.getConversationHistoryService(conversation.providerId).isPendingForkConversation(conversation)) {
-      for (const msg of conversation.messages) {
-        if (msg.images) {
-          for (const img of msg.images) {
-            img.data = '';
-          }
-        }
-      }
-    }
+  updateConversation(id: string, updates: Partial<Conversation>): Promise<void> {
+    return this.conversationManager.updateConversation(id, updates);
   }
 
-  async getConversationById(id: string): Promise<Conversation | null> {
-    const conversation = this.conversations.find(c => c.id === id) || null;
-
-    if (conversation) {
-      await this.loadSdkMessagesForConversation(conversation);
-    }
-
-    return conversation;
+  getConversationById(id: string): Promise<Conversation | null> {
+    return this.conversationManager.getConversationById(id);
   }
 
   getConversationSync(id: string): Conversation | null {
-    return this.conversations.find(c => c.id === id) || null;
+    return this.conversationManager.getConversationSync(id);
   }
 
   findEmptyConversation(): Conversation | null {
-    return this.conversations.find(c => c.messages.length === 0) || null;
+    return this.conversationManager.findEmptyConversation();
+  }
+
+  exportConversationToMarkdown(conversationId: string): Promise<string | null> {
+    return this.conversationManager.exportConversationToMarkdown(conversationId);
   }
 
   getConversationList(): ConversationMeta[] {
-    return this.conversations.map(c => ({
-      id: c.id,
-      providerId: c.providerId,
-      title: c.title,
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
-      lastResponseAt: c.lastResponseAt,
-      messageCount: c.messages.length,
-      preview: this.getConversationPreview(c),
-      titleGenerationStatus: c.titleGenerationStatus,
-    }));
+    return this.conversationManager.getConversationList();
   }
 
-  async persistTabManagerState(state: AppTabManagerState): Promise<void> {
-    this.lastKnownTabManagerState = state;
-    await this.storage.setTabManagerState(state);
+  persistTabManagerState(state: AppTabManagerState): Promise<void> {
+    return this.viewManager.persistTabManagerState(state);
+  }
+
+  activateView() {
+    return this.viewManager.activateView();
+  }
+
+  canCreateNewTab(): boolean {
+    return this.viewManager.canCreateNewTab();
+  }
+
+  private ensureViewOpen(): Promise<ClaudianView | null> {
+    return this.viewManager.ensureViewOpen();
+  }
+
+  openNewTab(): Promise<void> {
+    return this.viewManager.openNewTab();
   }
 
   getView(): ClaudianView | null {
-    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN);
-    if (leaves.length > 0) {
-      return leaves[0].view as ClaudianView;
-    }
-    return null;
+    return this.viewManager.getView();
   }
 
   getAllViews(): ClaudianView[] {
-    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN);
-    return leaves.map(leaf => leaf.view as ClaudianView);
+    return this.viewManager.getAllViews();
   }
 
   findConversationAcrossViews(conversationId: string): { view: ClaudianView; tabId: string } | null {
-    for (const view of this.getAllViews()) {
-      const tabManager = view.getTabManager();
-      if (!tabManager) continue;
-
-      const tabs = tabManager.getAllTabs();
-      for (const tab of tabs) {
-        if (tab.conversationId === conversationId) {
-          return { view, tabId: tab.id };
-        }
-      }
-    }
-    return null;
+    return this.viewManager.findConversationAcrossViews(conversationId);
   }
 
   private getLastKnownOpenTabCount(): number {
-    return this.lastKnownTabManagerState?.openTabs.length ?? 0;
+    return this.viewManager.getLastKnownOpenTabCount();
   }
 
   private getMaxTabsLimit(): number {
-    const maxTabs = this.settings.maxTabs ?? 3;
-    return Math.max(3, Math.min(10, maxTabs));
+    return this.viewManager.getMaxTabsLimit();
   }
 
 }

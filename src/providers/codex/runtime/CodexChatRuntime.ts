@@ -37,6 +37,7 @@ import {
 } from '../history/CodexHistoryStore';
 import { encodeCodexTurn } from '../prompt/encodeCodexTurn';
 import { type CodexSafeMode, getCodexProviderSettings } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import {
   extractExplicitCodexSkillNames,
   findPreferredCodexSkillByName,
@@ -139,6 +140,7 @@ export class CodexChatRuntime implements ChatRuntime {
   // Cancellation
   private canceled = false;
   private turnMetadata: ChatTurnMetadata = {};
+  private tailDrainInterval: ReturnType<typeof setInterval> | null = null;
 
   constructor(plugin: ClaudianPlugin) {
     this.plugin = plugin;
@@ -250,8 +252,8 @@ export class CodexChatRuntime implements ChatRuntime {
     this.chunkResolve = null;
     this.currentQueryThreadId = null;
     this.pendingTurnNotifications = [];
+    this.clearTailDrainInterval();
     let tailEngine: CodexFileTailEngine | null = null;
-    let tailDrainInterval: ReturnType<typeof setInterval> | null = null;
     let toolSourceMode: 'transcript' | 'fallback' = 'fallback';
     let tailDonePromise: Promise<void> | null = null;
     let transcriptSessionFilePath: string | null | undefined;
@@ -274,10 +276,7 @@ export class CodexChatRuntime implements ChatRuntime {
       }
 
       toolSourceMode = 'fallback';
-      if (tailDrainInterval) {
-        clearInterval(tailDrainInterval);
-        tailDrainInterval = null;
-      }
+      this.clearTailDrainInterval();
 
       if (tailEngine) {
         void tailEngine.stopPolling().catch(() => {});
@@ -312,10 +311,7 @@ export class CodexChatRuntime implements ChatRuntime {
     };
 
     const stopTailToolPolling = async (): Promise<void> => {
-      if (tailDrainInterval) {
-        clearInterval(tailDrainInterval);
-        tailDrainInterval = null;
-      }
+      this.clearTailDrainInterval();
       if (tailEngine) {
         await tailEngine.stopPolling();
       }
@@ -574,7 +570,7 @@ export class CodexChatRuntime implements ChatRuntime {
             transcriptSessionFilePath ?? undefined,
           );
           if (transcriptPollingStarted) {
-            tailDrainInterval = setInterval(() => {
+            this.tailDrainInterval = setInterval(() => {
               drainTailToolChunks();
             }, 50);
           } else {
@@ -690,6 +686,7 @@ export class CodexChatRuntime implements ChatRuntime {
   cancel(): void {
     this.canceled = true;
     this.dismissAllPendingPrompts();
+    this.clearTailDrainInterval();
 
     const threadId = this.session.getThreadId();
     const turnId = this.currentTurnId;
@@ -704,6 +701,13 @@ export class CodexChatRuntime implements ChatRuntime {
     if (this.chunkResolve) {
       this.chunkResolve();
       this.chunkResolve = null;
+    }
+  }
+
+  private clearTailDrainInterval(): void {
+    if (this.tailDrainInterval) {
+      clearInterval(this.tailDrainInterval);
+      this.tailDrainInterval = null;
     }
   }
 
@@ -907,7 +911,7 @@ export class CodexChatRuntime implements ChatRuntime {
 
   private getProviderSettings(): Record<string, unknown> {
     return ProviderSettingsCoordinator.getProviderSettingsSnapshot(
-      this.plugin.settings as unknown as Record<string, unknown>,
+      toSettingsBag(this.plugin.settings),
       this.providerId,
     );
   }

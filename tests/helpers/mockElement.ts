@@ -150,9 +150,15 @@ export function createMockEl(tag = 'div'): any {
     setAttribute(name: string, value: string) { attributes.set(name, value); },
     getAttribute(name: string) { return attributes.get(name) ?? null; },
 
-    addEventListener(event: string, handler: (...args: any[]) => void) {
+    addEventListener(event: string, handler: (...args: any[]) => void, options?: { signal?: AbortSignal }) {
+      if (options?.signal?.aborted) return;
       if (!eventListeners.has(event)) eventListeners.set(event, []);
       eventListeners.get(event)!.push(handler);
+      if (options?.signal) {
+        options.signal.addEventListener('abort', () => {
+          this.removeEventListener(event, handler);
+        }, { once: true });
+      }
     },
     removeEventListener(event: string, handler: (...args: any[]) => void) {
       const handlers = eventListeners.get(event);

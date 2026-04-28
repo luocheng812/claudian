@@ -1,0 +1,96 @@
+/* Task monitor panel — subagent status display */
+
+.claudian-task-monitor {
+	border-top: 1px solid var(--background-modifier-border);
+	padding: 6px 12px;
+	font-size: 0.85em;
+	max-height: 200px;
+	overflow-y: auto;
+}
+
+.claudian-task-monitor-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	cursor: pointer;
+	user-select: none;
+	padding: 2px 0;
+}
+
+.claudian-task-monitor-label {
+	font-weight: 600;
+	font-size: 0.9em;
+	opacity: 0.8;
+}
+
+.claudian-task-monitor-toggle {
+	opacity: 0.5;
+	font-size: 0.8em;
+}
+
+.claudian-task-monitor-list {
+	margin-top: 4px;
+}
+
+.claudian-task-monitor-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 3px 6px;
+	border-radius: 3px;
+	cursor: pointer;
+	transition: background-color 0.1s;
+}
+
+.claudian-task-monitor-item:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.claudian-task-monitor-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	flex-shrink: 0;
+}
+
+.claudian-task-dot-running {
+	background-color: var(--interactive-accent);
+	animation: claudian-task-pulse 1.5s ease-in-out infinite;
+}
+
+.claudian-task-dot-completed {
+	background-color: var(--text-success);
+}
+
+.claudian-task-dot-error {
+	background-color: var(--text-error);
+}
+
+@keyframes claudian-task-pulse {
+	0%, 100% { opacity: 1; }
+	50% { opacity: 0.4; }
+}
+
+.claudian-task-monitor-desc {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.claudian-task-monitor-time {
+	font-family: var(--font-monospace);
+	font-size: 0.85em;
+	opacity: 0.5;
+	flex-shrink: 0;
+}
+
+.claudian-task-monitor-highlight {
+	animation: claudian-task-highlight 2s ease-out;
+}
+
+@keyframes claudian-task-highlight {
+	0% { box-shadow: 0 0 0 2px var(--interactive-accent); }
+	100% { box-shadow: none; }
+}

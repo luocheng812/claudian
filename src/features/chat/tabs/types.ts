@@ -130,6 +130,8 @@ export interface TabUIComponents {
   mcpServerSelector: McpServerSelector | null;
   permissionToggle: PermissionToggle | null;
   serviceTierToggle: ServiceTierToggle | null;
+  densityToggle: import('../ui/DensityToggle').DensityToggle | null;
+  taskMonitorPanel: import('../ui/TaskMonitorPanel').TaskMonitorPanel | null;
   slashCommandDropdown: SlashCommandDropdown | null;
   instructionModeManager: InstructionModeManager | null;
   bangBashModeManager: BangBashModeManager | null;

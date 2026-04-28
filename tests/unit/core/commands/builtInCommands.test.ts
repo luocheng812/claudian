@@ -202,8 +202,19 @@ describe('builtInCommands', () => {
 
     it('returns only commands supported by codex capabilities', () => {
       const commands = getBuiltInCommandsForDropdown('codex');
-      expect(commands.length).toBe(4);
-      expect(commands.map(c => c.name)).toEqual(['clear', 'add-dir', 'resume', 'fork']);
+      const names = commands.map(c => c.name);
+      // Universal commands (no requiredCapability) always pass through
+      expect(names).toContain('clear');
+      expect(names).toContain('add-dir');
+      expect(names).toContain('help');
+      expect(names).toContain('model');
+      expect(names).toContain('export');
+      expect(names).toContain('template');
+      expect(names).toContain('search');
+      // Capability-restricted commands filtered by codex capabilities
+      expect(names).toContain('resume');
+      expect(names).toContain('fork');
+      expect(commands.length).toBe(BUILT_IN_COMMANDS.filter(c => isBuiltInCommandSupported(c, 'codex')).length);
     });
   });
 

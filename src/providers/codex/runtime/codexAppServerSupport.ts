@@ -1,5 +1,6 @@
 import type { ProviderId } from '../../../core/providers/types';
 import type ClaudianPlugin from '../../../main';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import { getEnhancedPath, parseEnvironmentVariables } from '../../../utils/env';
 import { getVaultPath } from '../../../utils/path';
 import type { InitializeResult } from './codexAppServerTypes';
@@ -38,7 +39,7 @@ export function resolveCodexAppServerLaunchSpec(
   providerId: ProviderId = 'codex',
 ): CodexLaunchSpec {
   return buildCodexLaunchSpec({
-    settings: plugin.settings as unknown as Record<string, unknown>,
+    settings: toSettingsBag(plugin.settings),
     resolvedCliCommand: plugin.getResolvedProviderCliPath(providerId),
     hostVaultPath: getCodexAppServerWorkingDirectory(plugin),
     env: buildCodexAppServerEnvironment(plugin, providerId),

@@ -7,7 +7,7 @@ export class CodebuddyConversationHistoryService implements ProviderConversation
     conversation: Conversation,
     _vaultPath: string | null,
   ): Promise<void> {
-    const state = getCodebuddyState(conversation.providerState as unknown as Record<string, unknown> | undefined);
+    const state = getCodebuddyState(conversation.providerState as Record<string, unknown> | undefined);
 
     if (state.providerSessionId && conversation.sessionId !== state.providerSessionId) {
       // Session ID mismatch - history rebuild needed
@@ -23,12 +23,12 @@ export class CodebuddyConversationHistoryService implements ProviderConversation
 
   resolveSessionIdForConversation(conversation: Conversation | null): string | null {
     if (!conversation) return null;
-    const state = getCodebuddyState(conversation.providerState as unknown as Record<string, unknown> | undefined);
+    const state = getCodebuddyState(conversation.providerState as Record<string, unknown> | undefined);
     return state.providerSessionId ?? conversation.sessionId ?? null;
   }
 
   isPendingForkConversation(conversation: Conversation): boolean {
-    const state = getCodebuddyState(conversation.providerState as unknown as Record<string, unknown> | undefined);
+    const state = getCodebuddyState(conversation.providerState as Record<string, unknown> | undefined);
     return !!state.forkSource && !state.providerSessionId;
   }
 
@@ -37,7 +37,7 @@ export class CodebuddyConversationHistoryService implements ProviderConversation
     resumeAt: string,
     sourceProviderState?: Record<string, unknown>,
   ): Record<string, unknown> {
-    const existingState = getCodebuddyState(sourceProviderState as unknown as Record<string, unknown> | undefined);
+    const existingState = getCodebuddyState(sourceProviderState as Record<string, unknown> | undefined);
     return {
       ...existingState,
       forkSource: {
@@ -48,7 +48,7 @@ export class CodebuddyConversationHistoryService implements ProviderConversation
   }
 
   buildPersistedProviderState(conversation: Conversation): Record<string, unknown> | undefined {
-    const state = getCodebuddyState(conversation.providerState as unknown as Record<string, unknown> | undefined);
-    return state as unknown as Record<string, unknown>;
+    const state = getCodebuddyState(conversation.providerState as Record<string, unknown> | undefined);
+    return state as Record<string, unknown>;
   }
 }

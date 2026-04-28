@@ -14,3 +14,17 @@
   color: var(--text-muted);
   text-transform: uppercase;
 }
+
+.claudian-slash-badge-model {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.claudian-slash-badge-fork {
+  background: var(--background-modifier-success);
+  color: var(--text-success);
+}
+
+.claudian-slash-badge-tools {
+  opacity: 0.8;
+}

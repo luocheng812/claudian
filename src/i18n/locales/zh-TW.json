@@ -93,7 +93,13 @@
     },
     "systemPrompt": {
       "name": "自訂系統提示詞",
-      "desc": "附加到預設系統提示詞的額外指令"
+      "desc": "自訂指令用於系統提示詞。實際效果取決於系統提示詞模式設定（見各 Provider 設定頁）。"
+    },
+    "systemPromptMode": {
+      "name": "系統提示詞模式",
+      "desc": "自訂：使用 Claudian 內建提示詞（含 Obsidian 倉庫規則、使用者名稱、媒體資料夾）。附加：使用 SDK 預設提示詞並附加自訂指令。允許 AGENTS.md/CLAUDE.md 作為主要指令來源，但會失去 Obsidian 專屬上下文。",
+      "custom": "自訂 (Claudian)",
+      "append": "附加 (SDK 預設)"
     },
     "autoTitle": {
       "name": "自動生成對話標題",

@@ -12,6 +12,7 @@ import type { ProviderId } from '../../core/providers/types';
 import { getAvailableLocales, getLocaleDisplayName, setLocale, t } from '../../i18n/i18n';
 import type { Locale, TranslationKey } from '../../i18n/types';
 import type ClaudianPlugin from '../../main';
+import { toSettingsBag } from '../../core/providers/settings/SettingsBag';
 import { formatContextLimit, parseContextLimit, parseEnvironmentVariables } from '../../utils/env';
 import { buildNavMappingText, parseNavMappings } from './keyboardNavigation';
 import { renderEnvironmentSettingsSection } from './ui/EnvironmentSettingsSection';
@@ -188,7 +189,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
       .setName('Default provider')
       .setDesc('The provider used by default when creating a new conversation tab.')
       .addDropdown((dropdown) => {
-        const settings = this.plugin.settings as unknown as Record<string, unknown>;
+        const settings = toSettingsBag(this.plugin.settings);
         const enabledProviders = ProviderRegistry.getEnabledProviderIds(settings);
 
         for (const providerId of enabledProviders) {
@@ -199,7 +200,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
         dropdown
           .setValue(currentProvider)
           .onChange(async (value) => {
-            const settings = this.plugin.settings as unknown as Record<string, unknown>;
+            const settings = toSettingsBag(this.plugin.settings);
             // Persist the current provider's top-level values before switching
             ProviderSettingsCoordinator.persistProjectedProviderState(settings);
             // Switch the settings provider
@@ -309,7 +310,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
         .addDropdown((dropdown) => {
           dropdown.addOption('', t('settings.titleModel.auto'));
 
-          const settingsBag = this.plugin.settings as unknown as Record<string, unknown>;
+          const settingsBag = toSettingsBag(this.plugin.settings);
           const seenValues = new Set<string>();
           for (const providerId of ProviderRegistry.getRegisteredProviderIds()) {
             const uiConfig = ProviderRegistry.getChatUIConfig(providerId);
@@ -465,6 +466,9 @@ export class ClaudianSettingTab extends PluginSettingTab {
     addHotkeySettingRow(hotkeyGrid, this.app, 'claudian:new-session', 'settings.newSessionHotkey');
     addHotkeySettingRow(hotkeyGrid, this.app, 'claudian:new-tab', 'settings.newTabHotkey');
     addHotkeySettingRow(hotkeyGrid, this.app, 'claudian:close-current-tab', 'settings.closeTabHotkey');
+    addHotkeySettingRow(hotkeyGrid, this.app, 'claudian:focus-input', 'Focus chat input');
+    addHotkeySettingRow(hotkeyGrid, this.app, 'claudian:cancel-streaming', 'Cancel streaming');
+    addHotkeySettingRow(hotkeyGrid, this.app, 'claudian:scroll-to-bottom', 'Scroll to bottom');
 
     // --- Environment ---
 
@@ -478,6 +482,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
       placeholder: 'PATH=/opt/homebrew/bin:/usr/local/bin\nHTTPS_PROXY=http://proxy.example.com:8080\nSSL_CERT_FILE=/path/to/cert.pem',
       renderCustomContextLimits: (target) => this.renderCustomContextLimits(target),
     });
+
+    // --- Web Search & Templates ---
+
+    this.renderWebSearchAndTemplates(container);
   }
 
   private renderHiddenProviderCommandSetting(
@@ -596,5 +604,57 @@ export class ClaudianSettingTab extends PluginSettingTab {
     } catch {
       // Changes will apply on the next conversation if the restart fails.
     }
+  }
+
+  // ============================================
+  // Web Search & Prompt Templates
+  // ============================================
+
+  private renderWebSearchAndTemplates(containerEl: HTMLElement): void {
+    // --- Web Search ---
+    containerEl.createEl('h3', { text: 'Web Search' });
+
+    new Setting(containerEl)
+      .setName('Search provider')
+      .setDesc('Choose the web search API provider.')
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption('tavily', 'Tavily')
+          .addOption('serper', 'Serper (Google)')
+          .setValue(this.plugin.settings.webSearchProvider ?? 'tavily')
+          .onChange(async (value) => {
+            this.plugin.settings.webSearchProvider = value as 'tavily' | 'serper';
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName('API key')
+      .setDesc('Your search provider API key. Get one at tavily.com or serper.dev.')
+      .addText((text) => {
+        text
+          .setPlaceholder('Enter API key')
+          .setValue(this.plugin.settings.webSearchApiKey ?? '')
+          .onChange(async (value) => {
+            this.plugin.settings.webSearchApiKey = value;
+            await this.plugin.saveSettings();
+          });
+        text.inputEl.type = 'password';
+      });
+
+    // --- Prompt Templates ---
+    containerEl.createEl('h3', { text: 'Prompt Templates' });
+
+    const templateCount = this.plugin.settings.promptTemplates?.length ?? 0;
+    new Setting(containerEl)
+      .setName('Manage templates')
+      .setDesc(`${templateCount} template${templateCount !== 1 ? 's' : ''} saved. Use /template <name> in chat to insert.`)
+      .addButton((btn) => {
+        btn.setButtonText('Manage Templates')
+          .onClick(() => {
+            const { TemplateManagerModal } = require('../../shared/modals/TemplateManagerModal') as typeof import('../../shared/modals/TemplateManagerModal');
+            new TemplateManagerModal(this.app, this.plugin).open();
+          });
+      });
   }
 }

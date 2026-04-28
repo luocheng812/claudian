@@ -16,6 +16,7 @@ import {
   type ClaudeSafeMode,
   getClaudeProviderSettings,
 } from '../settings';
+import { toSettingsBag } from '../../../core/providers/settings/SettingsBag';
 import {
   resolveAdaptiveEffortLevel,
   resolveThinkingTokens,
@@ -93,7 +94,7 @@ export class QueryOptionsBuilder {
     ctx: QueryOptionsContext,
     externalContextPaths?: string[]
   ): PersistentQueryConfig {
-    const claudeSettings = getClaudeProviderSettings(ctx.settings as unknown as Record<string, unknown>);
+    const claudeSettings = getClaudeProviderSettings(toSettingsBag(ctx.settings));
     const systemPromptSettings: SystemPromptSettings = {
       mediaFolder: ctx.settings.mediaFolder,
       customPrompt: ctx.settings.systemPrompt,
@@ -115,7 +116,7 @@ export class QueryOptionsBuilder {
       effortLevel: resolveAdaptiveEffortLevel(ctx.settings.model, ctx.settings.effortLevel),
       permissionMode: ctx.settings.permissionMode,
       sdkPermissionMode,
-      systemPromptKey: computeSystemPromptKey(systemPromptSettings),
+      systemPromptKey: claudeSettings.systemPromptMode + '::' + computeSystemPromptKey(systemPromptSettings),
       disallowedToolsKey,
       mcpServersKey: '', // Dynamic via setMcpServers, not tracked for restart
       pluginsKey,
@@ -253,7 +254,7 @@ export class QueryOptionsBuilder {
     model: string,
     abortController?: AbortController,
   ): { options: Options; claudeSettings: ReturnType<typeof getClaudeProviderSettings> } {
-    const claudeSettings = getClaudeProviderSettings(ctx.settings as unknown as Record<string, unknown>);
+    const claudeSettings = getClaudeProviderSettings(toSettingsBag(ctx.settings));
     const systemPromptSettings: SystemPromptSettings = {
       mediaFolder: ctx.settings.mediaFolder,
       customPrompt: ctx.settings.systemPrompt,
@@ -262,7 +263,9 @@ export class QueryOptionsBuilder {
     };
     const options: Options = {
       cwd: ctx.vaultPath,
-      systemPrompt: buildSystemPrompt(systemPromptSettings),
+      systemPrompt: claudeSettings.systemPromptMode === 'append'
+        ? { type: 'preset', preset: 'claude_code', append: ctx.settings.systemPrompt || undefined }
+        : buildSystemPrompt(systemPromptSettings),
       model,
       abortController,
       pathToClaudeCodeExecutable: ctx.cliPath,

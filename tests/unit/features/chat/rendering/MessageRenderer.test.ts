@@ -1747,4 +1747,70 @@ describe('MessageRenderer', () => {
       );
     });
   });
+
+  describe('destroy', () => {
+    it('should clear liveMessageEls and empty messagesEl', () => {
+      const messagesEl = createMockEl();
+      const { renderer } = createRenderer(messagesEl);
+
+      const msgEl = createMockEl('div');
+      msgEl.setAttribute('data-message-id', 'test-msg');
+      messagesEl.appendChild(msgEl);
+      (renderer as any).liveMessageEls.set('test-msg', msgEl);
+
+      renderer.destroy();
+
+      expect((renderer as any).liveMessageEls.size).toBe(0);
+      expect(messagesEl._children.length).toBe(0);
+    });
+
+    it('should abort the signal so new listeners are auto-removed', () => {
+      const messagesEl = createMockEl();
+      const { renderer } = createRenderer(messagesEl);
+
+      const btn = createMockEl('span');
+      messagesEl.appendChild(btn);
+      const handler = jest.fn();
+
+      // Before destroy, listener works
+      btn.addEventListener('click', handler, { signal: (renderer as any).signal });
+      btn.dispatchEvent('click');
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      renderer.destroy();
+
+      // After destroy, the signal is aborted; adding new listeners has no effect
+      const handler2 = jest.fn();
+      btn.addEventListener('click', handler2, { signal: (renderer as any).signal });
+      btn.dispatchEvent('click');
+      expect(handler2).not.toHaveBeenCalled();
+    });
+
+    it('should clear all callback references', () => {
+      const messagesEl = createMockEl();
+      const rewindCb = jest.fn();
+      const forkCb = jest.fn();
+      const regenerateCb = jest.fn();
+      const editCb = jest.fn();
+      const comp = createMockComponent();
+      const plugin = { app: {}, settings: { mediaFolder: '' } } as any;
+      const renderer = new MessageRenderer(
+        plugin,
+        comp as any,
+        messagesEl,
+        rewindCb,
+        forkCb,
+        mockCapabilities(),
+        regenerateCb,
+        editCb,
+      );
+
+      renderer.destroy();
+
+      expect((renderer as any).rewindCallback).toBeUndefined();
+      expect((renderer as any).forkCallback).toBeUndefined();
+      expect((renderer as any).regenerateCallback).toBeUndefined();
+      expect((renderer as any).editCallback).toBeUndefined();
+    });
+  });
 });

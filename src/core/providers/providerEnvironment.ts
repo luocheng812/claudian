@@ -1,6 +1,7 @@
 import { parseEnvironmentVariables } from '../../utils/env';
 import { getProviderConfig, setProviderConfig } from './providerConfig';
 import { ProviderRegistry } from './ProviderRegistry';
+import type { SettingsBag } from './settings/SettingsBag';
 import type { ProviderId } from './types';
 
 export type EnvironmentScope = 'shared' | `provider:${string}`;
@@ -102,7 +103,7 @@ function hasMeaningfulEnvironmentContent(envText: string): boolean {
 }
 
 function getLegacyEnvironmentClassification(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
 ): ReturnType<typeof classifyEnvironmentVariablesByOwnership> {
   const legacyEnvironmentVariables = settings.environmentVariables;
   if (typeof legacyEnvironmentVariables !== 'string' || legacyEnvironmentVariables.length === 0) {
@@ -168,7 +169,7 @@ export function classifyEnvironmentVariablesByOwnership(input: string): {
   };
 }
 
-export function getSharedEnvironmentVariables(settings: Record<string, unknown>): string {
+export function getSharedEnvironmentVariables(settings: SettingsBag): string {
   const sharedEnvironmentVariables = settings.sharedEnvironmentVariables;
   if (typeof sharedEnvironmentVariables === 'string') {
     return sharedEnvironmentVariables;
@@ -178,7 +179,7 @@ export function getSharedEnvironmentVariables(settings: Record<string, unknown>)
 }
 
 export function setSharedEnvironmentVariables(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   envText: string,
 ): void {
   settings.sharedEnvironmentVariables = envText;
@@ -186,7 +187,7 @@ export function setSharedEnvironmentVariables(
 }
 
 export function getProviderEnvironmentVariables(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   providerId: ProviderId,
 ): string {
   const providerConfig = getProviderConfig(settings, providerId);
@@ -198,7 +199,7 @@ export function getProviderEnvironmentVariables(
 }
 
 export function setProviderEnvironmentVariables(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   providerId: ProviderId,
   envText: string,
 ): void {
@@ -225,7 +226,7 @@ export function joinEnvironmentTexts(...parts: Array<string | undefined>): strin
 }
 
 export function getRuntimeEnvironmentText(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   providerId: ProviderId,
 ): string {
   return joinEnvironmentTexts(
@@ -235,14 +236,14 @@ export function getRuntimeEnvironmentText(
 }
 
 export function getRuntimeEnvironmentVariables(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   providerId: ProviderId,
 ): Record<string, string> {
   return parseEnvironmentVariables(getRuntimeEnvironmentText(settings, providerId));
 }
 
 export function getEnvironmentVariablesForScope(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   scope: EnvironmentScope,
 ): string {
   if (scope === 'shared') {
@@ -253,7 +254,7 @@ export function getEnvironmentVariablesForScope(
 }
 
 export function setEnvironmentVariablesForScope(
-  settings: Record<string, unknown>,
+  settings: SettingsBag,
   scope: EnvironmentScope,
   envText: string,
 ): void {
